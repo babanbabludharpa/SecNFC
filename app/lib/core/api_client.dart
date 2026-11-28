@@ -507,6 +507,34 @@ class ApiClient {
     }
   }
 
+  /// Credit the wallet behind a scanned printed QR. PIN-authorized, exactly
+  /// like a QR payment: the paper is a pointer, never a bearer credit token.
+  Future<WalletOpResponse> rechargeQr({
+    required String token,
+    required int amountPaise,
+    required String method,
+    required String pin,
+    required int deviceId,
+    required String idempotencyKey,
+  }) async {
+    try {
+      final r = await dio.post('/api/qr/recharge', data: {
+        'token': token,
+        'amountPaise': amountPaise,
+        'method': method,
+        'pin': pin,
+        'deviceId': deviceId,
+        'idempotencyKey': idempotencyKey,
+      });
+      if (!_ok(r)) _fail(r);
+      return WalletOpResponse.fromJson(r.data);
+    } on ApiException {
+      rethrow;
+    } catch (e) {
+      _fail(e);
+    }
+  }
+
   Future<WalletOpResponse> recharge(String walletCode, int amountPaise,
       String method, int deviceId, String idempotencyKey,
       {int? tagCounter}) async {

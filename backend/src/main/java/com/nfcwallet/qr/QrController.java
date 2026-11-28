@@ -1,6 +1,7 @@
 package com.nfcwallet.qr;
 
 import com.nfcwallet.config.JwtAuthFilter;
+import com.nfcwallet.wallet.WalletService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -72,6 +73,24 @@ public class QrController {
     public QrCredentialService.RedeemDto redeem(@Valid @RequestBody RedeemRequest req) {
         JwtAuthFilter.Principal principal = JwtAuthFilter.current();
         return qrService.redeem(req.token(), req.amountPaise(), req.narration(), req.pin(),
+                req.deviceId(), req.idempotencyKey(), principal.userId());
+    }
+
+    public record RechargeRequest(@NotBlank String token,
+                                  @NotNull @Positive Long amountPaise,
+                                  @NotBlank String method, // CASH | MOCK_UPI
+                                  @NotBlank @Size(min = 4, max = 6) String pin,
+                                  @NotNull Long deviceId,
+                                  @NotBlank @Size(max = 64) String idempotencyKey) {}
+
+    /**
+     * Credit the wallet found by a scanned printed QR. PIN-authorized, exactly
+     * like a QR payment: the paper is a pointer, never a bearer credit token.
+     */
+    @PostMapping("/recharge")
+    public WalletService.WalletOpResponse recharge(@Valid @RequestBody RechargeRequest req) {
+        JwtAuthFilter.Principal principal = JwtAuthFilter.current();
+        return qrService.recharge(req.token(), req.amountPaise(), req.method(), req.pin(),
                 req.deviceId(), req.idempotencyKey(), principal.userId());
     }
 }

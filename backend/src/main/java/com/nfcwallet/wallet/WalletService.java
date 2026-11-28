@@ -91,6 +91,15 @@ public class WalletService {
         Wallet w = lockByCode(code);
         requireUsable(w, null);
 
+        // A QR recharge has no card to read: the printed paper carries no state,
+        // so the customer PIN is the authorization and there is no counter to
+        // check. (A QR customer never owns an NFC tag - one credential each.)
+        if (cmd.pin() != null) {
+            Customer customer = customers.findById(w.getCustomerId())
+                    .orElseThrow(() -> Errors.notFound("Customer for wallet not found"));
+            verifyPin(customer, cmd.pin());
+        }
+
         // Tag-counter parity: the retailer must read the card before recharging.
         // Without this, a recharge on a tag carrying unsynced offline spends
         // overwrites the card with a server state that "un-spends" the offline
@@ -296,7 +305,7 @@ public class WalletService {
     // ---------- commands ----------
 
     public record RechargeCommand(long amountPaise, Journal.Channel method, long deviceId, String idempotencyKey,
-                                  Long userId, Integer tagCounter) {}
+                                  Long userId, Integer tagCounter, String pin) {}
     public record DeductCommand(long amountPaise, String narration, PaymentTxn.Channel channel,
                                 String pin, Integer tagCounter, long deviceId, String idempotencyKey, Long userId) {}
 }

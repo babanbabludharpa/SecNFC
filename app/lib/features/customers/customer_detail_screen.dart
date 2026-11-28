@@ -7,6 +7,7 @@ import '../../core/tag_io.dart';
 import '../qr/qr_card_screen.dart';
 import '../wallet/recharge_screen.dart';
 import '../wallet/pay_screen.dart';
+import '../wallet/qr_pay_screen.dart';
 import 'link_tag_screen.dart';
 
 class CustomerDetailScreen extends StatefulWidget {
@@ -95,32 +96,7 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                       ),
                       const SizedBox(height: 12),
                       if (d.wallet == null)
-                        Card(
-                          child: Padding(
-                            padding: const EdgeInsets.all(16),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Text('No wallet yet',
-                                    style:
-                                        TextStyle(fontWeight: FontWeight.bold)),
-                                const SizedBox(height: 4),
-                                const Text(
-                                    'This customer is registered but not linked to an NFC tag. '
-                                    'Use Onboard / Issue tag to link a card.'),
-                                const SizedBox(height: 8),
-                                FilledButton.tonal(
-                                  onPressed: () => Navigator.push(
-                                      context,
-                                      MaterialPageRoute(
-                                          builder: (_) =>
-                                              LinkTagScreen(customerId: d.id))),
-                                  child: const Text('Link a tag now'),
-                                ),
-                              ],
-                            ),
-                          ),
-                        )
+                        ..._noWalletSection(d)
                       else
                         ..._walletSection(d),
                       const SizedBox(height: 12),
@@ -150,39 +126,51 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                     ],
                   ),
                 ),
-      floatingActionButton: d?.wallet == null
-          ? null
-          : Column(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                FloatingActionButton.extended(
-                  heroTag: 'recharge',
-                  onPressed: () async {
-                    await Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                            builder: (_) =>
-                                RechargeScreen(wallet: d!.wallet!)));
-                    _load();
-                  },
-                  icon: const Icon(Icons.add_card),
-                  label: const Text('Recharge'),
-                ),
-                const SizedBox(height: 12),
-                FloatingActionButton.extended(
-                  heroTag: 'pay',
-                  onPressed: () {
-                    Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                            builder: (_) =>
-                                PayScreen(walletCodeHint: d!.wallet!.code)));
-                  },
-                  icon: const Icon(Icons.contactless),
-                  label: const Text('Tap to pay'),
-                ),
-              ],
-            ),
+      floatingActionButton:
+          d == null || d.wallet == null ? null : _customerActions(d),
+    );
+  }
+
+  /// Recharge + pay for a customer who already has a wallet. A QR customer has
+  /// no card to read, so both actions go through the scanned paper + PIN.
+  Widget _customerActions(CustomerDetail d) {
+    final w = d.wallet!;
+    final qrOnly = _isQrOnly(w);
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.end,
+      children: [
+        FloatingActionButton.extended(
+          heroTag: 'recharge',
+          onPressed: () async {
+            if (qrOnly) {
+              await _openQrFlow(d.id, recharge: true);
+            } else {
+              await Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => RechargeScreen(wallet: w)));
+              _load();
+            }
+          },
+          icon: const Icon(Icons.add_card),
+          label: const Text('Recharge'),
+        ),
+        const SizedBox(height: 12),
+        FloatingActionButton.extended(
+          heroTag: 'pay',
+          onPressed: () async {
+            if (qrOnly) {
+              await _openQrFlow(d.id, recharge: false);
+            } else {
+              await Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                      builder: (_) => PayScreen(walletCodeHint: w.code)));
+            }
+          },
+          icon: Icon(qrOnly ? Icons.qr_code_scanner : Icons.contactless),
+          label: Text(qrOnly ? 'QR pay' : 'Tap to pay'),
+        ),
+      ],
     );
   }
 
@@ -428,9 +416,67 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
     _load();
   }
 
+  /// A QR customer owns no NFC tag, so nothing can be read off a card: recharge
+  /// and payment both go through the scanned paper + the customer PIN.
+  bool _isQrOnly(WalletView w) => w.qrId != null && w.tagUid == null;
+
+  /// A customer with no wallet yet is still credentialable either way - the
+  /// wallet is created by whichever credential is issued first.
+  List<Widget> _noWalletSection(CustomerDetail d) {
+    return [
+      Card(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('No wallet yet',
+                  style: TextStyle(fontWeight: FontWeight.bold)),
+              const SizedBox(height: 4),
+              const Text(
+                  'This customer is registered but has neither an NFC tag nor a '
+                  'printed QR. Create the wallet with whichever credential they '
+                  'will use - QR and tag are independent, one per customer.'),
+              const Divider(),
+              ..._credentialSection(d),
+            ],
+          ),
+        ),
+      ),
+    ];
+  }
+
+  /// Fetch the customer's current token, then run the printed-QR flow.
+  Future<void> _openQrFlow(int customerId, {required bool recharge}) async {
+    final session = context.read<Session>();
+    if (session.deviceId == null) {
+      _snack('Enroll this POS device first (Settings).');
+      return;
+    }
+    setState(() => _loading = true);
+    try {
+      final card = await session.api.qrForCustomer(customerId);
+      if (card == null) {
+        _snack('This customer has no QR card. Assign one first.');
+        return;
+      }
+      if (!mounted) return;
+      await Navigator.push(
+          context,
+          MaterialPageRoute(
+              builder: (_) =>
+                  QrPayScreen(recharge: recharge, initialToken: card.token)));
+    } catch (e) {
+      _snack('Could not load the QR card: $e');
+    } finally {
+      _load();
+    }
+  }
+
   /// One credential per wallet: an NFC tag XOR a printed QR.
   List<Widget> _credentialSection(CustomerDetail d) {
-    final w = d.wallet!;
+    final w = d.wallet;
+    if (w == null) return _assignCredentialActions(d.id);
     if (w.qrId != null) {
       return [
         Text('Printed QR card', style: Theme.of(context).textTheme.titleSmall),
@@ -452,39 +498,44 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
         ]),
       ];
     }
-    if (w.tagUid == null) {
-      return [
-        Text('No credential yet',
-            style: Theme.of(context).textTheme.titleSmall),
-        const SizedBox(height: 4),
-        Text('Give the customer either an NFC tag or a printed QR - not both.',
-            style: Theme.of(context).textTheme.bodySmall),
-        const SizedBox(height: 8),
-        Wrap(spacing: 6, runSpacing: 4, children: [
-          FilledButton.tonalIcon(
-            icon: const Icon(Icons.qr_code_2),
-            label: const Text('Assign printed QR'),
-            onPressed: () => _assignQr(d.id),
-          ),
-          TextButton.icon(
-            icon: const Icon(Icons.add_link),
-            label: const Text('Link NFC tag'),
-            onPressed: () async {
-              await Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                      builder: (_) => LinkTagScreen(customerId: d.id)));
-              _load();
-            },
-          ),
-        ]),
-      ];
-    }
+    if (w.tagUid == null) return _assignCredentialActions(d.id);
     return [
       Text(
           'This wallet is on an NFC tag. Retire the tag first to switch the '
           'customer to a printed QR.',
           style: Theme.of(context).textTheme.bodySmall),
+    ];
+  }
+
+  /// The two ways to credential a customer. QR first is fine: assigning a
+  /// printed QR creates the wallet, exactly like linking a tag does.
+  List<Widget> _assignCredentialActions(int customerId) {
+    return [
+      Text('No credential yet', style: Theme.of(context).textTheme.titleSmall),
+      const SizedBox(height: 4),
+      Text(
+          'Give the customer either an NFC tag or a printed QR - not both. '
+          'Assigning a QR creates the wallet if there is none yet.',
+          style: Theme.of(context).textTheme.bodySmall),
+      const SizedBox(height: 8),
+      Wrap(spacing: 6, runSpacing: 4, children: [
+        FilledButton.tonalIcon(
+          icon: const Icon(Icons.qr_code_2),
+          label: const Text('Assign printed QR'),
+          onPressed: () => _assignQr(customerId),
+        ),
+        TextButton.icon(
+          icon: const Icon(Icons.add_link),
+          label: const Text('Link NFC tag'),
+          onPressed: () async {
+            await Navigator.push(
+                context,
+                MaterialPageRoute(
+                    builder: (_) => LinkTagScreen(customerId: customerId)));
+            _load();
+          },
+        ),
+      ]),
     ];
   }
 

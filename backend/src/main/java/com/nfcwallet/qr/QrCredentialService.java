@@ -177,13 +177,7 @@ public class QrCredentialService {
     @Transactional
     public RedeemDto redeem(String token, long amountPaise, String narration, String pin,
                             long deviceId, String idempotencyKey, Long userId) {
-        String qrId = tokens.requireQrId(token);
-        QrCredential qr = qrs.findByQrId(qrId).orElseThrow(() -> Errors.badRequest("QR_UNKNOWN",
-                "This QR is not registered for any wallet. It may be an old card - get a new QR printed."));
-        if (qr.getStatus() != QrCredential.Status.ACTIVE) {
-            throw Errors.conflict("QR_" + qr.getStatus(),
-                    "This QR is " + qr.getStatus() + " and cannot be used. Ask for a replacement card.");
-        }
+        QrCredential qr = activeCredential(token);
         Wallet wallet = wallets.findById(qr.getWalletId())
                 .orElseThrow(() -> Errors.notFound("Wallet for this QR not found"));
 
@@ -191,10 +185,54 @@ public class QrCredentialService {
                 new WalletService.DeductCommand(amountPaise, narration, PaymentTxn.Channel.QR,
                         pin, null, deviceId, idempotencyKey, userId));
 
-        return new RedeemDto(qrId, wallet.getCode(), resp.duplicate(), resp.snapshot());
+        return new RedeemDto(qr.getQrId(), wallet.getCode(), resp.duplicate(), resp.snapshot());
+    }
+
+    /**
+     * Recharge the wallet behind a scanned printed QR.
+     *
+     * Counter top-up, not a payment: the shop takes the cash (or the mock UPI)
+     * and credits the customer. The QR is the way to find the wallet when the
+     * customer has no card to read, and the PIN proves the credit is going to
+     * the owner of the card, so a picked-up piece of paper cannot be used to
+     * probe balances.
+     */
+    @Transactional
+    public WalletService.WalletOpResponse recharge(String token, long amountPaise, String method,
+                                                   String pin, long deviceId, String idempotencyKey,
+                                                   Long userId) {
+        QrCredential qr = activeCredential(token);
+        Wallet wallet = wallets.findById(qr.getWalletId())
+                .orElseThrow(() -> Errors.notFound("Wallet for this QR not found"));
+
+        com.nfcwallet.ledger.Journal.Channel channel = "MOCK_UPI".equalsIgnoreCase(method)
+                ? com.nfcwallet.ledger.Journal.Channel.MOCK_UPI
+                : com.nfcwallet.ledger.Journal.Channel.CASH;
+        WalletService.WalletOpResponse resp = walletService.recharge(wallet.getCode(),
+                new WalletService.RechargeCommand(amountPaise, channel, deviceId, idempotencyKey,
+                        userId, null, pin));
+
+        ledger.audit("USER", actor(), "QR_RECHARGE",
+                "qrId=" + qr.getQrId() + " wallet=" + wallet.getCode() + " amountPaise=" + amountPaise);
+        return resp;
     }
 
     // ---------- internals ----------
+
+    /**
+     * Resolve a scanned token to a live credential. The MAC is checked first
+     * (tokens.requireQrId), so an edited/forged paper never reaches the lookup.
+     */
+    private QrCredential activeCredential(String token) {
+        String qrId = tokens.requireQrId(token);
+        QrCredential qr = qrs.findByQrId(qrId).orElseThrow(() -> Errors.badRequest("QR_UNKNOWN",
+                "This QR is not registered for any wallet. It may be an old card - get a new QR printed."));
+        if (qr.getStatus() != QrCredential.Status.ACTIVE) {
+            throw Errors.conflict("QR_" + qr.getStatus(),
+                    "This QR is " + qr.getStatus() + " and cannot be used. Ask for a replacement card.");
+        }
+        return qr;
+    }
 
     private QrCredential require(String qrId) {
         return qrs.findByQrId(qrId == null ? "" : qrId.trim().toUpperCase())

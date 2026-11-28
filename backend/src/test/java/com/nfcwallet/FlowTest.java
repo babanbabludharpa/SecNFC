@@ -740,6 +740,41 @@ class FlowTest {
         assertThat(paid.get("snapshot").get("balancePaise").asLong()).isEqualTo(4000);
     }
 
+    @Test
+    @org.junit.jupiter.api.Order(20)
+    void qr_recharge_credits_the_wallet_with_the_customer_pin() {
+        JsonNode created = postOk("/api/customers",
+                Map.of("name", "Qr Recharge", "phone", "9123456795", "pin", "4321"), auth());
+        long customerId = created.get("id").asLong();
+
+        // No wallet, no tag: the printed QR comes first and the assignment
+        // creates the wallet, so QR and tag stay independent onboarding paths.
+        JsonNode card = postOk("/api/qr/assign",
+                Map.of("customerId", customerId, "deviceId", deviceId), auth());
+        String token = card.get("token").asText();
+        String walletCode = card.get("walletCode").asText();
+        assertThat(card.get("snapshot").get("balancePaise").asLong()).isZero();
+
+        // A found or photographed card must not be able to top itself up.
+        JsonNode wrong = post("/api/qr/recharge",
+                Map.of("token", token, "amountPaise", 10000, "method", "CASH", "pin", "0000",
+                        "deviceId", deviceId, "idempotencyKey", "qr-topup-000"), auth());
+        assertThat(wrong.get("code").asText()).isEqualTo("PIN_MISMATCH");
+
+        JsonNode credited = postOk("/api/qr/recharge",
+                Map.of("token", token, "amountPaise", 10000, "method", "CASH", "pin", "4321",
+                        "deviceId", deviceId, "idempotencyKey", "qr-topup-001"), auth());
+        assertThat(credited.get("snapshot").get("walletCode").asText()).isEqualTo(walletCode);
+        assertThat(credited.get("snapshot").get("balancePaise").asLong()).isEqualTo(10000);
+
+        // Replayed request: duplicate, credited once.
+        JsonNode dup = postOk("/api/qr/recharge",
+                Map.of("token", token, "amountPaise", 10000, "method", "CASH", "pin", "4321",
+                        "deviceId", deviceId, "idempotencyKey", "qr-topup-001"), auth());
+        assertThat(dup.get("duplicate").asBoolean()).isTrue();
+        assertThat(dup.get("snapshot").get("balancePaise").asLong()).isEqualTo(10000);
+    }
+
     private HttpHeaders jsonHeaders() {
         HttpHeaders h = new HttpHeaders();
         h.setContentType(MediaType.APPLICATION_JSON);
