@@ -23,6 +23,10 @@ dependencies:
   convert: ^3.1.1
   crypto: ^3.0.3
   uuid: ^4.3.3
+  # Printed QR cards: render the code, lay it out at 40 mm and print ONLY it.
+  qr_flutter: ^4.1.0
+  pdf: ^3.11.1
+  printing: ^5.13.4
 
 dev_dependencies:
   flutter_test:

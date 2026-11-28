@@ -598,6 +598,148 @@ class FlowTest {
         assertThat(snap.get("tagUid").asText()).isEqualTo("04AABBCCDDEEFF33");
     }
 
+    // ============================================================
+    // Printed QR credentials: opaque signed token, tag XOR QR, PIN, limits.
+    // ============================================================
+
+    @Test
+    @org.junit.jupiter.api.Order(17)
+    void qr_card_is_opaque_signed_and_redeemable() {
+        JsonNode created = postOk("/api/customers",
+                Map.of("name", "Qr Test", "phone", "9123456790", "pin", "4321"), auth());
+        long customerId = created.get("id").asLong();
+
+        JsonNode card = postOk("/api/qr/assign",
+                Map.of("customerId", customerId, "deviceId", deviceId), auth());
+        String qrId = card.get("qrId").asText();
+        String token = card.get("token").asText();
+        String walletCode = card.get("walletCode").asText();
+
+        // The printed surface: 128-bit opaque id + MAC, nothing else. No wallet
+        // code, no phone number, no balance goes on the paper.
+        assertThat(qrId).hasSize(26).matches("[0-9A-Z]{26}");
+        assertThat(token).matches("^NWQ1\\.[0-9A-Z]{26}\\.[0-9A-Z]{26}$");
+        assertThat(token).doesNotContain(walletCode).doesNotContain("9123456790");
+        assertThat(card.get("snapshot").get("qrId").asText()).isEqualTo(qrId);
+
+        // Idempotent assignment: onboarding twice must not invalidate paper the
+        // customer already has.
+        JsonNode again = postOk("/api/qr/assign",
+                Map.of("customerId", customerId, "deviceId", deviceId), auth());
+        assertThat(again.get("alreadyAssigned").asBoolean()).isTrue();
+        assertThat(again.get("qrId").asText()).isEqualTo(qrId);
+
+        JsonNode rech = postOk("/api/wallets/" + walletCode + "/recharge",
+                Map.of("amountPaise", 20000, "method", "CASH", "deviceId", deviceId,
+                        "idempotencyKey", "qr-rch-001"), auth());
+        int counterAfterRecharge = rech.get("snapshot").get("counter").asInt();
+
+        // Wrong PIN: the QR alone authorizes nothing.
+        JsonNode wrong = post("/api/qr/redeem",
+                Map.of("token", token, "amountPaise", 2500, "narration", "qr", "pin", "0000",
+                        "deviceId", deviceId, "idempotencyKey", "qr-pay-000"), auth());
+        assertThat(wrong.get("code").asText()).isEqualTo("PIN_MISMATCH");
+
+        JsonNode paid = postOk("/api/qr/redeem",
+                Map.of("token", token, "amountPaise", 2500, "narration", "qr chai", "pin", "4321",
+                        "deviceId", deviceId, "idempotencyKey", "qr-pay-001"), auth());
+        assertThat(paid.get("walletCode").asText()).isEqualTo(walletCode);
+        assertThat(paid.get("snapshot").get("balancePaise").asLong()).isEqualTo(17500);
+        // A QR payment must never move the tag-counter mirror.
+        assertThat(paid.get("snapshot").get("counter").asInt()).isEqualTo(counterAfterRecharge);
+
+        // Replay of the same redemption key: duplicate, one debit only.
+        JsonNode dup = postOk("/api/qr/redeem",
+                Map.of("token", token, "amountPaise", 2500, "narration", "qr chai", "pin", "4321",
+                        "deviceId", deviceId, "idempotencyKey", "qr-pay-001"), auth());
+        assertThat(dup.get("duplicate").asBoolean()).isTrue();
+        assertThat(dup.get("snapshot").get("balancePaise").asLong()).isEqualTo(17500);
+
+        // A photographed-then-edited QR: one MAC character flipped is rejected
+        // before any lookup, so the token cannot be forged or enumerated.
+        char last = token.charAt(token.length() - 1);
+        String tampered = token.substring(0, token.length() - 1) + (last == 'A' ? 'B' : 'A');
+        JsonNode bad = post("/api/qr/redeem",
+                Map.of("token", tampered, "amountPaise", 100, "narration", "x", "pin", "4321",
+                        "deviceId", deviceId, "idempotencyKey", "qr-pay-bad"), auth());
+        assertThat(bad.get("code").asText()).isEqualTo("QR_INVALID_TOKEN");
+    }
+
+    @Test
+    @org.junit.jupiter.api.Order(18)
+    void qr_and_tag_are_mutually_exclusive() {
+        // A customer on an NFC tag cannot also get a printed QR...
+        JsonNode created = postOk("/api/customers",
+                Map.of("name", "Exclusive Tag", "phone", "9123456791", "pin", "4321"), auth());
+        long tagCustomer = created.get("id").asLong();
+        postOk("/api/tags/issue",
+                Map.of("uid", "04AABBCCDDEEFF44", "customerId", tagCustomer, "deviceId", deviceId), auth());
+        JsonNode qrOnTag = post("/api/qr/assign",
+                Map.of("customerId", tagCustomer, "deviceId", deviceId), auth());
+        assertThat(qrOnTag.get("code").asText()).isEqualTo("WALLET_HAS_TAG");
+
+        // ...and a customer on a QR cannot also get a tag.
+        JsonNode created2 = postOk("/api/customers",
+                Map.of("name", "Exclusive QR", "phone", "9123456792", "pin", "4321"), auth());
+        long qrCustomer = created2.get("id").asLong();
+        postOk("/api/qr/assign",
+                Map.of("customerId", qrCustomer, "deviceId", deviceId), auth());
+        JsonNode tagOnQr = post("/api/tags/issue",
+                Map.of("uid", "04AABBCCDDEEFF55", "customerId", qrCustomer, "deviceId", deviceId), auth());
+        assertThat(tagOnQr.get("code").asText()).isEqualTo("WALLET_HAS_QR");
+
+        // A QR is refused for a customer without a PIN: without the PIN the
+        // printed card would be a plain bearer token.
+        JsonNode noPin = postOk("/api/customers",
+                Map.of("name", "No Pin", "phone", "9123456794"), auth());
+        JsonNode needsPin = post("/api/qr/assign",
+                Map.of("customerId", noPin.get("id").asLong(), "deviceId", deviceId), auth());
+        assertThat(needsPin.get("code").asText()).isEqualTo("QR_NEEDS_PIN");
+    }
+
+    @Test
+    @org.junit.jupiter.api.Order(19)
+    void qr_lost_freezes_wallet_and_replacement_rotates_the_token() {
+        JsonNode created = postOk("/api/customers",
+                Map.of("name", "Qr Lost", "phone", "9123456793", "pin", "4321"), auth());
+        long customerId = created.get("id").asLong();
+        JsonNode card = postOk("/api/qr/assign",
+                Map.of("customerId", customerId, "deviceId", deviceId), auth());
+        String oldToken = card.get("token").asText();
+        String oldQrId = card.get("qrId").asText();
+        String code = card.get("walletCode").asText();
+        postOk("/api/wallets/" + code + "/recharge",
+                Map.of("amountPaise", 5000, "method", "CASH", "deviceId", deviceId,
+                        "idempotencyKey", "qr-rch-lost-001"), auth());
+
+        // Lost paper: wallet frozen (same policy as a lost tag).
+        JsonNode lost = postOk("/api/qr/revoke",
+                Map.of("qrId", oldQrId, "reason", "LOST"), auth());
+        assertThat(lost.get("status").asText()).isEqualTo("LOST");
+        JsonNode frozen = get("/api/wallets/" + code + "/snapshot?deviceId=" + deviceId);
+        assertThat(frozen.get("walletStatus").asText()).isEqualTo("FROZEN");
+
+        // The old printed token is dead even though its MAC is still valid.
+        JsonNode dead = post("/api/qr/redeem",
+                Map.of("token", oldToken, "amountPaise", 100, "narration", "x", "pin", "4321",
+                        "deviceId", deviceId, "idempotencyKey", "qr-dead-001"), auth());
+        assertThat(dead.get("code").asText()).isEqualTo("QR_LOST");
+
+        // Replacement: new qrId/token (old paper can never come back) and the
+        // wallet is reactivated in the same call.
+        JsonNode replacement = postOk("/api/qr/assign",
+                Map.of("customerId", customerId, "deviceId", deviceId), auth());
+        assertThat(replacement.get("qrId").asText()).isNotEqualTo(oldQrId);
+        assertThat(replacement.get("token").asText()).isNotEqualTo(oldToken);
+        assertThat(replacement.get("snapshot").get("walletStatus").asText()).isEqualTo("ACTIVE");
+
+        JsonNode paid = postOk("/api/qr/redeem",
+                Map.of("token", replacement.get("token").asText(), "amountPaise", 1000,
+                        "narration", "new card", "pin", "4321", "deviceId", deviceId,
+                        "idempotencyKey", "qr-pay-new-001"), auth());
+        assertThat(paid.get("snapshot").get("balancePaise").asLong()).isEqualTo(4000);
+    }
+
     private HttpHeaders jsonHeaders() {
         HttpHeaders h = new HttpHeaders();
         h.setContentType(MediaType.APPLICATION_JSON);

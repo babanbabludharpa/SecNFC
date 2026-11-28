@@ -389,6 +389,95 @@ class ApiClient {
     }
   }
 
+  // ---------- printed QR credentials ----------
+
+  /// Assign (or fetch) the customer's printed QR.
+  ///
+  /// The server refuses when the customer already holds an NFC tag: a wallet
+  /// carries either a tag or a QR, never both.
+  Future<QrCardDto> assignQr(int customerId, int deviceId) async {
+    try {
+      final r = await dio.post('/api/qr/assign',
+          data: {'customerId': customerId, 'deviceId': deviceId});
+      if (!_ok(r)) _fail(r);
+      return QrCardDto.fromJson(r.data);
+    } on ApiException {
+      rethrow;
+    } catch (e) {
+      _fail(e);
+    }
+  }
+
+  /// The customer's current QR credential, or null when they have none.
+  Future<QrCardDto?> qrForCustomer(int customerId) async {
+    try {
+      final r = await dio.get('/api/qr/customer/$customerId');
+      if (!_ok(r)) _fail(r);
+      if (r.statusCode == 204 || r.data == null) return null;
+      return QrCardDto.fromJson(r.data);
+    } on ApiException {
+      rethrow;
+    } catch (e) {
+      _fail(e);
+    }
+  }
+
+  /// Same physical QR, another print (the server records the print count).
+  Future<QrCardDto> reprintQr(String qrId, int deviceId) async {
+    try {
+      final r = await dio.post('/api/qr/reprint',
+          data: {'qrId': qrId, 'deviceId': deviceId});
+      if (!_ok(r)) _fail(r);
+      return QrCardDto.fromJson(r.data);
+    } on ApiException {
+      rethrow;
+    } catch (e) {
+      _fail(e);
+    }
+  }
+
+  /// Revoke / report lost: freezes the wallet and the printed qrId stops
+  /// resolving. Same policy as retiring an NFC tag.
+  Future<void> revokeQr(String qrId, {String reason = 'REVOKED'}) async {
+    try {
+      final r = await dio.post('/api/qr/revoke',
+          data: {'qrId': qrId, 'reason': reason});
+      if (!_ok(r)) _fail(r);
+    } on ApiException {
+      rethrow;
+    } catch (e) {
+      _fail(e);
+    }
+  }
+
+  /// Pay with a scanned printed QR. ONLINE ONLY: the server authorizes the
+  /// PIN and the live balance - the token is only a pointer.
+  Future<QrRedeemResult> redeemQr({
+    required String token,
+    required int amountPaise,
+    String? narration,
+    required String pin,
+    required int deviceId,
+    required String idempotencyKey,
+  }) async {
+    try {
+      final r = await dio.post('/api/qr/redeem', data: {
+        'token': token,
+        'amountPaise': amountPaise,
+        'narration': narration ?? '',
+        'pin': pin,
+        'deviceId': deviceId,
+        'idempotencyKey': idempotencyKey,
+      });
+      if (!_ok(r)) _fail(r);
+      return QrRedeemResult.fromJson(r.data);
+    } on ApiException {
+      rethrow;
+    } catch (e) {
+      _fail(e);
+    }
+  }
+
   // ---------- admin recovery ----------
 
   /// Clear a freeze (ADMIN only on the server).

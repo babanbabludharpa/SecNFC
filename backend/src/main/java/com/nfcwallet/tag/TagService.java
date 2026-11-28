@@ -33,6 +33,7 @@ public class TagService {
     private final CustomerRepository customers;
     private final WalletRepository wallets;
     private final WalletService walletService;
+    private final com.nfcwallet.qr.QrCredentialRepository qrCredentials;
     private final LedgerService ledger;
 
     /**
@@ -44,7 +45,7 @@ public class TagService {
         String normalizedUid = normalizeUid(uid);
         Customer customer = customers.findById(customerId)
                 .orElseThrow(() -> Errors.notFound("Customer not found"));
-        Wallet wallet = walletFor(customer);
+        Wallet wallet = walletService.ensureWallet(customer.getId());
         return link(wallet, normalizedUid, deviceId);
     }
 
@@ -82,23 +83,6 @@ public class TagService {
         return link(wallet, normalizedNew, deviceId);
     }
 
-    private Wallet walletFor(Customer customer) {
-        return wallets.findByCustomerId(customer.getId()).orElseGet(() -> wallets.save(Wallet.builder()
-                .customerId(customer.getId())
-                .code(walletService.generateWalletCode())
-                .balancePaise(0L)
-                .maxTxnPaise(50000L)
-                .maxTxnOfflinePaise(50000L)
-                .offlineCapPaise(50000L)
-                .offlineSpentPaise(0L)
-                .offlineTxnLimit(5)
-                .offlineTxnCount(0)
-                .status(Wallet.Status.ACTIVE)
-                .counter(0)
-                .createdAt(LocalDateTime.now())
-                .build()));
-    }
-
     /**
      * Bind [uid] to [wallet] as its ACTIVE card.
      *
@@ -112,6 +96,18 @@ public class TagService {
      * the row of this wallet when the customer gets new plastic.
      */
     private IssueResult link(Wallet wallet, String uid, long deviceId) {
+        // A wallet carries exactly one credential: an NFC tag XOR a printed QR.
+        // Without this guard a customer could hold both and the "offline tap"
+        // and "online QR" paths would authorize against the same balance with
+        // two different replay stories.
+        qrCredentials.findByWalletId(wallet.getId())
+                .filter(q -> q.getStatus() == com.nfcwallet.qr.QrCredential.Status.ACTIVE)
+                .ifPresent(q -> {
+                    throw Errors.conflict("WALLET_HAS_QR",
+                            "This customer's wallet is on a printed QR card (" + q.getQrId() + "). "
+                                    + "Revoke that QR first if the customer is switching to an NFC tag.");
+                });
+
         Optional<NfcTag> sameUid = tags.findByUid(uid);
         if (sameUid.isPresent() && isLive(sameUid.get())) {
             throw Errors.conflict("TAG_ALREADY_ASSIGNED",

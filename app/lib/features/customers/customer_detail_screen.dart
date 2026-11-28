@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../../core/models.dart';
 import '../../core/session.dart';
 import '../../core/tag_io.dart';
+import '../qr/qr_card_screen.dart';
 import '../wallet/recharge_screen.dart';
 import '../wallet/pay_screen.dart';
 import 'link_tag_screen.dart';
@@ -214,7 +215,12 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
               _kv('Wallet code', w.code),
               _kv('Status', w.status),
               _kv('NTAG / card UID', w.tagUid ?? 'none linked'),
+              _kv('Card type',
+                  w.tagUid != null
+                      ? 'NFC tag'
+                      : (w.qrId != null ? 'Printed QR' : 'none')),
               _kv('Tag status', w.tagStatus ?? '-'),
+              if (w.qrId != null) _kv('QR status', w.qrStatus ?? '-'),
               _kv('Per-txn limit (online)',
                   'Rs ${(w.maxTxnPaise / 100).toStringAsFixed(0)}'),
               _kv('Per-txn limit (offline)',
@@ -259,16 +265,18 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                 spacing: 6,
                 runSpacing: 4,
                 children: [
-                  TextButton.icon(
-                    icon: const Icon(Icons.autorenew),
-                    label: const Text('Replace card'),
-                    onPressed: () => _replaceCard(d.id, w.tagUid),
-                  ),
-                  TextButton.icon(
-                    icon: const Icon(Icons.healing_outlined),
-                    label: const Text('Repair card'),
-                    onPressed: () => _repairCard(w.code),
-                  ),
+                  if (w.tagUid != null) ...[
+                    TextButton.icon(
+                      icon: const Icon(Icons.autorenew),
+                      label: const Text('Replace card'),
+                      onPressed: () => _replaceCard(d.id, w.tagUid),
+                    ),
+                    TextButton.icon(
+                      icon: const Icon(Icons.healing_outlined),
+                      label: const Text('Repair card'),
+                      onPressed: () => _repairCard(w.code),
+                    ),
+                  ],
                   if (w.status == 'FROZEN')
                     TextButton.icon(
                       icon: const Icon(Icons.lock_open),
@@ -292,6 +300,8 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                   onPressed: () => _recoverFrozenWallet(w.code),
                 ),
               ],
+              const Divider(),
+              ..._credentialSection(d),
             ],
           ),
         ),
@@ -414,6 +424,140 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
       _snack('Wallet $walletCode unfrozen.');
     } catch (e) {
       _snack('Unfreeze failed: $e');
+    }
+    _load();
+  }
+
+  /// One credential per wallet: an NFC tag XOR a printed QR.
+  List<Widget> _credentialSection(CustomerDetail d) {
+    final w = d.wallet!;
+    if (w.qrId != null) {
+      return [
+        Text('Printed QR card', style: Theme.of(context).textTheme.titleSmall),
+        const SizedBox(height: 4),
+        Text('QR id ${w.qrId}  -  status ${w.qrStatus ?? '-'}',
+            style: Theme.of(context).textTheme.bodySmall),
+        const SizedBox(height: 8),
+        Wrap(spacing: 6, runSpacing: 4, children: [
+          FilledButton.tonalIcon(
+            icon: const Icon(Icons.qr_code_2),
+            label: const Text('Show / print QR'),
+            onPressed: () => _openQr(d.id),
+          ),
+          TextButton.icon(
+            icon: const Icon(Icons.block),
+            label: const Text('Revoke QR'),
+            onPressed: () => _revokeQr(w.qrId!),
+          ),
+        ]),
+      ];
+    }
+    if (w.tagUid == null) {
+      return [
+        Text('No credential yet',
+            style: Theme.of(context).textTheme.titleSmall),
+        const SizedBox(height: 4),
+        Text('Give the customer either an NFC tag or a printed QR - not both.',
+            style: Theme.of(context).textTheme.bodySmall),
+        const SizedBox(height: 8),
+        Wrap(spacing: 6, runSpacing: 4, children: [
+          FilledButton.tonalIcon(
+            icon: const Icon(Icons.qr_code_2),
+            label: const Text('Assign printed QR'),
+            onPressed: () => _assignQr(d.id),
+          ),
+          TextButton.icon(
+            icon: const Icon(Icons.add_link),
+            label: const Text('Link NFC tag'),
+            onPressed: () async {
+              await Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                      builder: (_) => LinkTagScreen(customerId: d.id)));
+              _load();
+            },
+          ),
+        ]),
+      ];
+    }
+    return [
+      Text(
+          'This wallet is on an NFC tag. Retire the tag first to switch the '
+          'customer to a printed QR.',
+          style: Theme.of(context).textTheme.bodySmall),
+    ];
+  }
+
+  /// Issue the printed QR (or show the existing one - assignment is idempotent,
+  /// so re-onboarding never invalidates paper the customer already has).
+  Future<void> _assignQr(int customerId) async {
+    final session = context.read<Session>();
+    if (session.deviceId == null) {
+      _snack('Enroll this POS device first (Settings).');
+      return;
+    }
+    setState(() => _loading = true);
+    try {
+      final card = await session.api.assignQr(customerId, session.deviceId!);
+      if (!mounted) return;
+      if (card.alreadyAssigned) {
+        _snack('This customer already has a QR card - showing the existing one.');
+      }
+      await Navigator.push(context,
+          MaterialPageRoute(builder: (_) => QrCardScreen(card: card)));
+    } catch (e) {
+      _snack('QR assignment failed: $e');
+    } finally {
+      _load();
+    }
+  }
+
+  Future<void> _openQr(int customerId) async {
+    final session = context.read<Session>();
+    setState(() => _loading = true);
+    try {
+      final card = await session.api.qrForCustomer(customerId);
+      if (card == null) {
+        _snack('No QR is assigned to this customer.');
+        return;
+      }
+      if (!mounted) return;
+      await Navigator.push(context,
+          MaterialPageRoute(builder: (_) => QrCardScreen(card: card)));
+    } catch (e) {
+      _snack('Could not load the QR card: $e');
+    } finally {
+      _load();
+    }
+  }
+
+  /// Revoke (damaged/returned) or report lost: the wallet is frozen and the
+  /// printed qrId stops resolving immediately. Issue a replacement to unfreeze.
+  Future<void> _revokeQr(String qrId) async {
+    final reason = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Revoke this QR?'),
+        content: Text('QR $qrId stops working and the wallet is frozen until a '
+            'replacement QR is issued. Choose why it is being stopped.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, 'REVOKED'),
+              child: const Text('Damaged / returned')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, 'LOST'),
+              child: const Text('Report lost')),
+        ],
+      ),
+    );
+    if (reason == null) return;
+    try {
+      await context.read<Session>().api.revokeQr(qrId, reason: reason);
+      _snack('QR revoked. Issue a replacement QR to reactivate the wallet.');
+    } catch (e) {
+      _snack('Revoke failed: $e');
     }
     _load();
   }
