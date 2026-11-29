@@ -7,6 +7,7 @@ import 'package:uuid/uuid.dart';
 import '../../core/api_client.dart';
 import '../../core/qr_token.dart';
 import '../../core/session.dart';
+import '../../core/ui_feedback.dart';
 
 /// Printed-QR counter flow: pay, or recharge, the wallet behind the QR card.
 ///
@@ -93,6 +94,8 @@ class _QrPayScreenState extends State<QrPayScreen> {
               '${(resp.snapshot.balancePaise / 100).toStringAsFixed(2)}';
           _token = null;
         });
+        if (!mounted) return;
+        showSuccess(context, _status);
       } else {
         final resp = await session.api.redeemQr(
           token: _token!,
@@ -107,17 +110,20 @@ class _QrPayScreenState extends State<QrPayScreen> {
               '${(resp.snapshot.balancePaise / 100).toStringAsFixed(2)}';
           _token = null;
         });
+        if (!mounted) return;
+        showSuccess(context, _status);
       }
     } on ApiException catch (e) {
+      if (!mounted) return;
       setState(() {
         _status = e.code == 'NETWORK_ERROR' || e.code.startsWith('HTTP_5')
-            ? 'No connection: the server must authorize the PIN and the '
+            ? 'No connection: the server must authorise the PIN and the '
                 'balance. Ask the customer to tap their NFC card instead.'
-            : '${widget.recharge ? 'Recharge' : 'Payment'} failed: ${e.message}';
+            : friendlyError(e);
       });
     } catch (e) {
-      setState(() =>
-          _status = '${widget.recharge ? 'Recharge' : 'Payment'} failed: $e');
+      if (!mounted) return;
+      setState(() => _status = friendlyError(e));
     } finally {
       if (mounted) setState(() => _busy = false);
     }

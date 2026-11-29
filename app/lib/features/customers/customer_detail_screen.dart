@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../../core/models.dart';
 import '../../core/session.dart';
 import '../../core/tag_io.dart';
+import '../../core/ui_feedback.dart';
 import '../qr/qr_card_screen.dart';
 import '../wallet/recharge_screen.dart';
 import '../wallet/pay_screen.dart';
@@ -39,7 +40,7 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
         _error = null;
       });
     } catch (e) {
-      setState(() => _error = e.toString());
+      setState(() => _error = friendlyError(e));
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -334,10 +335,7 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
       await action();
       _load();
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text('Tag action failed: $e')));
-      }
+      _failed(e);
     }
   }
 
@@ -377,11 +375,10 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
     setState(() => _loading = true);
     try {
       final r = await TagIo.repairCard(session, expectedWalletCode: walletCode);
-      _snack('Card repaired: wallet ${r.record.walletCode}, balance Rs '
+      _ok('Card repaired: wallet ${r.record.walletCode}, balance Rs '
           '${(r.record.balancePaise / 100).toStringAsFixed(2)}.');
     } catch (e) {
-      _snack('Repair failed: $e\nIf the tag is physically damaged, use '
-          '"Replace card".');
+      _failed(e);
     } finally {
       _load();
     }
@@ -409,9 +406,9 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
     if (confirmed != true) return;
     try {
       await session.api.unfreezeWallet(walletCode);
-      _snack('Wallet $walletCode unfrozen.');
+      _ok('Wallet $walletCode unfrozen.');
     } catch (e) {
-      _snack('Unfreeze failed: $e');
+      _failed(e);
     }
     _load();
   }
@@ -434,9 +431,9 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                   style: TextStyle(fontWeight: FontWeight.bold)),
               const SizedBox(height: 4),
               const Text(
-                  'This customer is registered but has neither an NFC tag nor a '
-                  'printed QR. Create the wallet with whichever credential they '
-                  'will use - QR and tag are independent, one per customer.'),
+                  'This customer is registered but has no wallet yet. Issuing an '
+                  'NFC tag or a printed QR opens the wallet and binds it to this '
+                  'customer - one credential per wallet.'),
               const Divider(),
               ..._credentialSection(d),
             ],
@@ -450,14 +447,14 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
   Future<void> _openQrFlow(int customerId, {required bool recharge}) async {
     final session = context.read<Session>();
     if (session.deviceId == null) {
-      _snack('Enroll this POS device first (Settings).');
+      _alert('Enroll this POS device first (Settings).');
       return;
     }
     setState(() => _loading = true);
     try {
       final card = await session.api.qrForCustomer(customerId);
       if (card == null) {
-        _snack('This customer has no QR card. Assign one first.');
+        _alert('This customer has no QR card. Assign one first.');
         return;
       }
       if (!mounted) return;
@@ -467,7 +464,7 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
               builder: (_) =>
                   QrPayScreen(recharge: recharge, initialToken: card.token)));
     } catch (e) {
-      _snack('Could not load the QR card: $e');
+      _failed(e);
     } finally {
       _load();
     }
@@ -544,7 +541,7 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
   Future<void> _assignQr(int customerId) async {
     final session = context.read<Session>();
     if (session.deviceId == null) {
-      _snack('Enroll this POS device first (Settings).');
+      _alert('Enroll this POS device first (Settings).');
       return;
     }
     setState(() => _loading = true);
@@ -552,12 +549,12 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
       final card = await session.api.assignQr(customerId, session.deviceId!);
       if (!mounted) return;
       if (card.alreadyAssigned) {
-        _snack('This customer already has a QR card - showing the existing one.');
+        _note('This customer already has a QR card - showing the existing one.');
       }
       await Navigator.push(context,
           MaterialPageRoute(builder: (_) => QrCardScreen(card: card)));
     } catch (e) {
-      _snack('QR assignment failed: $e');
+      _failed(e);
     } finally {
       _load();
     }
@@ -569,14 +566,14 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
     try {
       final card = await session.api.qrForCustomer(customerId);
       if (card == null) {
-        _snack('No QR is assigned to this customer.');
+        _alert('No QR is assigned to this customer.');
         return;
       }
       if (!mounted) return;
       await Navigator.push(context,
           MaterialPageRoute(builder: (_) => QrCardScreen(card: card)));
     } catch (e) {
-      _snack('Could not load the QR card: $e');
+      _failed(e);
     } finally {
       _load();
     }
@@ -606,17 +603,31 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
     if (reason == null) return;
     try {
       await context.read<Session>().api.revokeQr(qrId, reason: reason);
-      _snack('QR revoked. Issue a replacement QR to reactivate the wallet.');
+      _ok('QR revoked. Issue a replacement QR to reactivate the wallet.');
     } catch (e) {
-      _snack('Revoke failed: $e');
+      _failed(e);
     }
     _load();
   }
 
-  void _snack(String message) {
+  void _ok(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
+    showSuccess(context, message);
+  }
+
+  void _note(String message) {
+    if (!mounted) return;
+    showInfo(context, message);
+  }
+
+  void _alert(String message) {
+    if (!mounted) return;
+    showError(context, message);
+  }
+
+  void _failed(Object error) {
+    if (!mounted) return;
+    showError(context, friendlyError(error));
   }
 
   /// Recovery for a FROZEN wallet whose card is ahead of the server: read the
@@ -643,19 +654,13 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
         ..sort();
       final target = mine.isEmpty ? record.counter : (mine.first - 1);
       await session.api.rebaseWalletCounter(walletCode, target);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(mine.isEmpty
-                ? 'Wallet recovered: server counter rebased to ${record.counter} (card). Wallet unfrozen.'
-                : 'Wallet recovered: server counter rebased to $target so '
-                    '${mine.length} queued offline txn(s) can apply on the next '
-                    'sync. Open the offline queue and sync now.')));
-      }
+      _ok(mine.isEmpty
+          ? 'Wallet recovered: server counter rebased to ${record.counter} (card). Wallet unfrozen.'
+          : 'Wallet recovered: server counter rebased to $target so '
+              '${mine.length} queued offline txn(s) can apply on the next '
+              'sync. Open the offline queue and sync now.');
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Recovery failed: $e - hold the card to the phone and retry.')));
-      }
+      _failed(e);
     } finally {
       _load();
     }

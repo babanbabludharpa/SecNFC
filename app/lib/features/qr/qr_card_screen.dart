@@ -9,6 +9,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 
 import '../../core/models.dart';
 import '../../core/session.dart';
+import '../../core/ui_feedback.dart';
 
 /// The printed card - and nothing else.
 ///
@@ -66,7 +67,7 @@ class _QrCardScreenState extends State<QrCardScreen> {
         name: 'wallet-qr-${_card.qrId}',
       );
     } catch (e) {
-      _snack('Print failed: $e');
+      _failed(e);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -77,25 +78,34 @@ class _QrCardScreenState extends State<QrCardScreen> {
   Future<void> _reprint() async {
     final session = context.read<Session>();
     if (session.deviceId == null) {
-      _snack('Enroll this POS device first (Settings).');
+      _alert('Enroll this POS device first (Settings).');
       return;
     }
     setState(() => _busy = true);
     try {
       final fresh = await session.api.reprintQr(_card.qrId, session.deviceId!);
       setState(() => _card = fresh);
-      _snack('Ready to print again (print #${fresh.printCount}).');
+      _ok('Ready to print again (print #${fresh.printCount}).');
     } catch (e) {
-      _snack('Reprint failed: $e');
+      _failed(e);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
-  void _snack(String message) {
+  void _ok(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
+    showSuccess(context, message);
+  }
+
+  void _alert(String message) {
+    if (!mounted) return;
+    showError(context, message);
+  }
+
+  void _failed(Object error) {
+    if (!mounted) return;
+    showError(context, friendlyError(error));
   }
 
   @override

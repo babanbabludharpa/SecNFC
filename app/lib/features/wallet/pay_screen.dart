@@ -8,6 +8,7 @@ import '../../core/api_client.dart' show ApiException;
 import '../../core/nfc/slix_tag.dart';
 import '../../core/session.dart';
 import '../../core/tag_io.dart';
+import '../../core/ui_feedback.dart';
 import '../../core/wallet_crypto.dart';
 
 /// NFC tap-to-pay.
@@ -86,6 +87,13 @@ class _PayScreenState extends State<PayScreen> {
           await TagIo.writeSnapshot(session, resp.snapshot, key);
           _set('Paid Rs ${(amount / 100).toStringAsFixed(2)}. New balance Rs '
               '${(resp.snapshot.balancePaise / 100).toStringAsFixed(2)}. Card updated.');
+          if (mounted) {
+            showSuccess(
+                context,
+                'Payment of Rs ${(amount / 100).toStringAsFixed(2)} approved. '
+                'New balance Rs '
+                '${(resp.snapshot.balancePaise / 100).toStringAsFixed(2)}.');
+          }
         } catch (e) {
           // The money is already taken server-side. Never let this look like a
           // failed payment (the cashier would charge the customer twice).
@@ -135,9 +143,7 @@ class _PayScreenState extends State<PayScreen> {
     } on CardDamagedException catch (e) {
       await _offerRepair(session, e);
     } catch (e) {
-      String msg = e.toString();
-      if (e is ApiException) msg = '${e.code}: ${e.message}';
-      _set('Payment failed. $msg');
+      _set('Payment failed. ${friendlyError(e)}');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -152,6 +158,12 @@ class _PayScreenState extends State<PayScreen> {
         'Hold the same card again...');
     try {
       final newRec = await TagIo.offlineDebit(session, read, amount, narration);
+      if (mounted) {
+        showSuccess(
+            context,
+            'Offline payment of Rs ${(amount / 100).toStringAsFixed(2)} '
+            'recorded. It syncs automatically when back online.');
+      }
       _set('OFFLINE payment recorded: Rs ${(amount / 100).toStringAsFixed(2)}. '
           'New card balance Rs ${(newRec.balancePaise / 100).toStringAsFixed(2)}. '
           'Queued for sync - the card window is now '

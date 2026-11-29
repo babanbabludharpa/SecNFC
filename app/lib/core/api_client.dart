@@ -162,55 +162,45 @@ class ApiClient {
     }
   }
 
-  /// Human-readable message for an error dialog: identifies the exact call,
-  /// the status, and what the server actually said.
+  /// One plain sentence for the merchant. Deliberately free of transport
+  /// noise: no method, URL, IP or status code - those stay in the [NET] trace
+  /// where an engineer can read them. A cashier reads "Incorrect PIN" or
+  /// "Cannot reach the server", never
+  /// "HTTP 400 on POST http://192.168.1.9:8080/api/qr/redeem".
   String _message(Object e) {
     if (e is DioException) {
       final r = e.response;
-      final req = r?.requestOptions;
-      if (r != null && req != null) {
-        final b = StringBuffer(
-            'HTTP ${r.statusCode} on ${req.method} ${req.uri}: ');
+      if (r != null) {
         final data = r.data;
         if (data is Map && data['message'] != null) {
-          b.write(data['message'].toString());
-        } else if (data is Map && data['error'] != null) {
-          b.write(data['error'].toString());
-        } else {
-          final body = data == null
-              ? ''
-              : data.toString().replaceAll(RegExp(r'\s+'), ' ').trim();
-          b.write(body.isEmpty ? 'no response body' : NfcDbg.short(body, 160));
+          return data['message'].toString();
+        }
+        if (data is Map && data['error'] != null) {
+          return data['error'].toString();
         }
         final ct = r.headers.value(Headers.contentTypeHeader) ?? '';
         if (ct.contains('html')) {
-          b.write(' (body is HTML - this host is NOT the wallet backend; '
-              'fix the server URL in Settings)');
+          return 'The server answered with a web page instead of wallet data.';
         }
-        return b.toString();
+        return 'The server could not complete this request.';
       }
       switch (e.type) {
         case DioExceptionType.connectionTimeout:
         case DioExceptionType.sendTimeout:
         case DioExceptionType.receiveTimeout:
-          return 'Timeout talking to ${dio.options.baseUrl}. Is the server '
-              'running and the URL correct?';
+          return 'The server did not respond in time. Please try again.';
         case DioExceptionType.connectionError:
-          return 'Cannot connect to ${dio.options.baseUrl}. Check the URL '
-              '(right IP and port, http:// prefix) and that phone and server '
-              'are on the same network.';
+          return 'Cannot reach the server. Check the connection and try again.';
         case DioExceptionType.badCertificate:
-          return 'TLS certificate rejected by ${dio.options.baseUrl}.';
+          return 'The server certificate was rejected.';
         case DioExceptionType.cancel:
           return 'Request was cancelled.';
         case DioExceptionType.badResponse:
-          return NfcDbg.short(e.message, 200);
+          return 'The server could not complete this request.';
         case DioExceptionType.unknown:
-          return NfcDbg.short(e.error ?? e.message ?? 'Network error', 200);
+          return 'Cannot reach the server. Check the connection and try again.';
         default:
-          // Newer Dio variants add enum values (e.g. transformTimeout).
-          return 'Network error (${e.type.name}) talking to '
-              '${dio.options.baseUrl}.';
+          return 'Network error. Check the connection and try again.';
       }
     }
     return e.toString();

@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../../core/session.dart';
 import '../../core/tag_io.dart';
 import '../../core/nfc/slix_tag.dart';
+import '../../core/ui_feedback.dart';
 
 /// Issue/link a physical SLIX tag to a customer:
 /// tap tag -> read UID -> register server-side (creates wallet if needed) ->
@@ -80,10 +81,12 @@ class _LinkTagScreenState extends State<LinkTagScreen> {
             ? 'Card issued successfully.'
             : 'Card replaced - the old card is retired and the wallet is active.';
       });
+      if (!mounted) return;
+      showSuccess(context, _status);
     } catch (e) {
       setState(() {
         _busy = false;
-        _error = e.toString();
+        _error = friendlyError(e);
         _status = 'Failed - reason below';
       });
     }

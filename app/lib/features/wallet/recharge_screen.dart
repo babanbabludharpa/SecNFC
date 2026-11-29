@@ -7,6 +7,7 @@ import '../../core/api_client.dart' show ApiException;
 import '../../core/models.dart';
 import '../../core/session.dart';
 import '../../core/tag_io.dart';
+import '../../core/ui_feedback.dart';
 
 class RechargeScreen extends StatefulWidget {
   final WalletView wallet;
@@ -97,6 +98,14 @@ class _RechargeScreenState extends State<RechargeScreen> {
         _result = resp;
         _error = null;
       });
+      if (!mounted) return;
+      showSuccess(
+          context,
+          resp.duplicate
+              ? 'This recharge was already applied - no double credit.'
+              : 'Rs ${(paise / 100).toStringAsFixed(2)} credited to '
+                  '${widget.wallet.code}. New balance Rs '
+                  '${(resp.snapshot.balancePaise / 100).toStringAsFixed(2)}.');
     } on ApiException catch (e) {
       if (e.code == 'SYNC_REQUIRED') {
         setState(() => _error =
@@ -108,10 +117,10 @@ class _RechargeScreenState extends State<RechargeScreen> {
             'Card state is older than the server. Refresh the card from the '
             'customer profile (snapshot write), then recharge.');
       } else {
-        setState(() => _error = e.toString());
+        setState(() => _error = friendlyError(e));
       }
     } catch (e) {
-      setState(() => _error = e.toString());
+      setState(() => _error = friendlyError(e));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -160,12 +169,10 @@ class _RechargeScreenState extends State<RechargeScreen> {
       final key = await session.walletKeyFor(snap);
       if (key == null) throw 'No wallet key available.';
       await TagIo.writeSnapshot(session, snap, key);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content: Text('Card updated with the new balance.')));
-      }
+      if (!mounted) return;
+      showSuccess(context, 'Card updated with the new balance.');
     } catch (e) {
-      setState(() => _error = e.toString());
+      setState(() => _error = friendlyError(e));
     } finally {
       if (mounted) setState(() => _busy = false);
     }

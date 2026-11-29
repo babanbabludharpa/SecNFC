@@ -3,6 +3,8 @@ import 'package:provider/provider.dart';
 
 import '../../core/models.dart';
 import '../../core/session.dart';
+import '../../core/ui_feedback.dart';
+import '../common/brand_logos.dart';
 import '../customers/customer_detail_screen.dart';
 import '../customers/onboard_screen.dart';
 import '../offline/offline_queue_screen.dart';
@@ -32,6 +34,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   String? _error;
   int _pending = 0;
   String? _autoSyncNote;
+  bool _autoSyncOk = false;
 
   @override
   void initState() {
@@ -86,15 +89,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
       }
       _refreshPending();
       if (mounted) {
-        setState(() => _autoSyncNote =
-            'Auto-sync: ${resp.applied} applied, ${resp.duplicates} duplicates, '
-            '${resp.rejected} rejected${permRejected.isNotEmpty ? ' (see offline queue)' : ''}');
+        setState(() {
+          _autoSyncOk = true;
+          _autoSyncNote =
+              'Auto-sync: ${resp.applied} applied, ${resp.duplicates} duplicates, '
+              '${resp.rejected} rejected${permRejected.isNotEmpty ? ' (see offline queue)' : ''}';
+        });
       }
     } catch (_) {
       // still offline - the manual queue screen reports details
       if (mounted) {
-        setState(() => _autoSyncNote =
-            'Auto-sync failed (offline). Open the offline queue to retry.');
+        setState(() {
+          _autoSyncOk = false;
+          _autoSyncNote =
+              'Auto-sync failed (offline). Open the offline queue to retry.';
+        });
       }
     }
   }
@@ -119,7 +128,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         _error = null;
       });
     } catch (e) {
-      setState(() => _error = e.toString());
+      setState(() => _error = friendlyError(e));
     } finally {
       if (mounted) setState(() => _searching = false);
     }
@@ -171,6 +180,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
+            const BrandLogos(
+              size: 56,
+              caption: 'Tap  ·  QR  ·  Offline payments',
+            ),
+            const SizedBox(height: 20),
             Text(
                 'Signed in as ${session.username ?? ''} (${session.role ?? ''})',
                 style: Theme.of(context).textTheme.bodySmall),
@@ -189,14 +203,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 child: Padding(
                   padding: const EdgeInsets.all(12),
                   child: Text(
-                      'POS device #${session.deviceId} - ${session.baseUrl}'),
+                      'POS device #${session.deviceId} - enrolled and ready'),
                 ),
               ),
             if (_autoSyncNote != null)
               Padding(
                 padding: const EdgeInsets.only(top: 8),
-                child: Text(_autoSyncNote!,
-                    style: Theme.of(context).textTheme.bodySmall),
+                child: Text(
+                  _autoSyncNote!,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: _autoSyncOk
+                            ? const Color(0xFF2E7D32)
+                            : Theme.of(context).colorScheme.error,
+                      ),
+                ),
               ),
             const SizedBox(height: 16),
 
