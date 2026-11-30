@@ -50,10 +50,15 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
-  /// Hidden safety valve: only reachable from a failed sign-in.
+  /// Safety valve: always reachable after a failed sign-in, because a stale
+  /// server address is the one thing that can lock the merchant out of here.
   Future<void> _editServer() async {
     final session = context.read<Session>();
     final controller = TextEditingController(text: session.baseUrl);
+    // Preselect the old address so typing replaces it instead of appending to
+    // it (the classic "I typed the new IP and it kept the old one").
+    controller.selection = TextSelection(
+        baseOffset: 0, extentOffset: controller.text.length);
     final saved = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -161,16 +166,15 @@ class _LoginScreenState extends State<LoginScreen> {
                             ],
                           ),
                         ),
-                        if (_error!.contains('server')) ...[
-                          Align(
-                            alignment: Alignment.centerLeft,
-                            child: TextButton(
-                              onPressed: _editServer,
-                              child: const Text('Change server address'),
-                            ),
+                        const SizedBox(height: 4),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: TextButton(
+                            onPressed: _editServer,
+                            child: const Text('Change server address'),
                           ),
-                        ],
-                        const SizedBox(height: 12),
+                        ),
+                        const SizedBox(height: 4),
                       ],
                       SizedBox(
                         height: 48,

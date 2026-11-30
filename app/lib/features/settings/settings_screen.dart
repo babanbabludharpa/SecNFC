@@ -28,6 +28,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _editServer() async {
     final session = context.read<Session>();
     final controller = TextEditingController(text: session.baseUrl);
+    // Preselect the current address so typing replaces it rather than
+    // appending to it.
+    controller.selection = TextSelection(
+        baseOffset: 0, extentOffset: controller.text.length);
     final saved = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -53,7 +57,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (saved == null || saved.isEmpty) return;
     await session.setBaseUrl(saved.trim());
     if (!mounted) return;
-    showSuccess(context, 'Server address updated.');
+    showSuccess(context, 'Server address set to ${session.baseUrl}.');
   }
 
   Future<void> _enroll() async {

@@ -21,9 +21,26 @@ class Session extends ChangeNotifier {
   String? role;
   int? merchantId;
   int? deviceId;
-  String baseUrl = 'http://192.168.29.149:8080'; // Android emulator -> host localhost
+  /// Fallback only: used the first time the app runs, before a server address
+  /// has ever been saved. Everything after that comes from [SecureStore].
+  static const defaultBaseUrl = 'http://192.168.29.149:8080';
+  String baseUrl = defaultBaseUrl;
 
   int? get deviceIdOrNull => deviceId;
+
+  /// Turns whatever the merchant typed into a usable base URL:
+  /// "192.168.1.42:8080/" -> "http://192.168.1.42:8080".
+  /// Without this a missing scheme made Dio treat the address as a relative
+  /// path, so the request silently kept going to the previous server.
+  static String normalizeBaseUrl(String raw) {
+    var url = raw.trim();
+    if (url.isEmpty) return url;
+    if (!url.contains('://')) url = 'http://$url';
+    while (url.endsWith('/')) {
+      url = url.substring(0, url.length - 1);
+    }
+    return url;
+  }
 
   Session() {
     api.onTokensRotated = (a, r) async {
@@ -35,7 +52,11 @@ class Session extends ChangeNotifier {
 
   Future<void> bootstrap() async {
     final storedUrl = await SecureStore.read(SecureStore.kBaseUrl);
-    if (storedUrl != null && storedUrl.isNotEmpty) baseUrl = storedUrl;
+    if (storedUrl != null && storedUrl.isNotEmpty) {
+      // Normalise on read too, so an address saved by an older build (no
+      // scheme, trailing slash) still points where the merchant meant.
+      baseUrl = normalizeBaseUrl(storedUrl);
+    }
     api.setBaseUrl(baseUrl);
 
     await deviceKeys.loadOrCreate();
@@ -58,9 +79,15 @@ class Session extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Change the server the app talks to. Takes effect on the very next
+  /// request (no restart), is persisted for the next launch, and notifies
+  /// listeners so every screen showing the address refreshes.
   Future<void> setBaseUrl(String url) async {
-    baseUrl = url.trim();
+    final next = normalizeBaseUrl(url);
+    if (next.isEmpty) return;
+    baseUrl = next;
     api.setBaseUrl(baseUrl);
+    notifyListeners();
     await SecureStore.write(SecureStore.kBaseUrl, baseUrl);
   }
 
