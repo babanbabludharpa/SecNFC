@@ -166,7 +166,9 @@ export function seedUsers(): PortalUser[] {
 
 export function defaultBackend(): BackendConfig {
   return {
-    baseUrl: 'http://localhost:8080',
+    // Empty means "same origin": the portal's own /api route, which Vite
+    // proxies to the Spring backend (BACKEND_URL overrides the target).
+    baseUrl: '',
     username: 'admin',
     password: 'Admin@123',
     enabled: true,

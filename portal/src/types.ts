@@ -108,6 +108,18 @@ export interface Session {
 
 export type DataStatus = 'demo' | 'loading' | 'live' | 'offline';
 
+export interface DataConnection {
+  status: DataStatus;
+  note: string;
+  baseUrl: string | null;
+  viaProxy: boolean;
+  customerCount: number;
+  txnCount: number;
+  latencyMs: number | null;
+  checkedAt: string | null;
+  error: string | null;
+}
+
 export interface PortalTxn {
   id: string;
   customerId: number;

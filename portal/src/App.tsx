@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Layout } from './components/Layout';
 import { Login } from './pages/Login';
 import { Overview } from './pages/Overview';
@@ -21,7 +21,7 @@ import {
 } from './lib/store';
 import type {
   BackendConfig,
-  DataStatus,
+  DataConnection,
   MenuId,
   NewDeviceDraft,
   Permission,
@@ -33,15 +33,28 @@ import type {
   Session,
 } from './types';
 
+const initialConnection: DataConnection = {
+  status: 'demo',
+  note: 'Not connected yet · open Settings to check the backend connection.',
+  baseUrl: null,
+  viaProxy: false,
+  customerCount: 0,
+  txnCount: 0,
+  latencyMs: null,
+  checkedAt: null,
+  error: null,
+};
+
 export default function App() {
   const [state, setState] = useState<PortalState>(() => loadState());
   const [session, setSession] = useState<Session | null>(() => loadSession());
   const [page, setPage] = useState<MenuId>('overview');
   const [customers, setCustomers] = useState<PortalCustomer[]>(() => demoCustomers());
-  const [dataStatus, setDataStatus] = useState<DataStatus>('demo');
-  const [dataNote, setDataNote] = useState(
-    'Demo data · add the backend URL in Settings to pull live customers.',
-  );
+  const [connection, setConnection] = useState<DataConnection>(initialConnection);
+  const liveCustomers = useRef<PortalCustomer[]>([]);
+  const refreshToken = useRef(0);
+  const dataStatus = connection.status;
+  const dataNote = connection.note;
   const [loginError, setLoginError] = useState('');
   const [toast, setToast] = useState('');
 
@@ -56,27 +69,59 @@ export default function App() {
   }, [toast]);
 
   const refresh = useCallback(async (config: BackendConfig) => {
+    const token = ++refreshToken.current;
     if (!config.enabled) {
       setCustomers(demoCustomers());
-      setDataStatus('demo');
-      setDataNote('Backend link is off · showing demo data.');
+      liveCustomers.current = [];
+      setConnection({
+        ...initialConnection,
+        status: 'demo',
+        note: 'Live pull is switched off in Settings · showing seeded demo customers.',
+        checkedAt: new Date().toISOString(),
+      });
       return;
     }
-    setDataStatus('loading');
-    setDataNote('Pulling customers and ledger history…');
+
+    setConnection((prev) => ({
+      ...prev,
+      status: 'loading',
+      note: 'Signing in to the backend and pulling customers…',
+    }));
+
     try {
       const snapshot = await loadBackend(config);
-      setCustomers(snapshot.customers.length ? snapshot.customers : demoCustomers());
-      setDataStatus('live');
-      setDataNote(snapshot.notice);
+      if (token !== refreshToken.current) return;
+      liveCustomers.current = snapshot.customers;
+      setCustomers(snapshot.customers);
+      setConnection({
+        status: 'live',
+        note: `Live · ${snapshot.customerCount} customers and ${snapshot.txnCount} ledger movements from ${snapshot.baseUrl}${snapshot.viaProxy ? ' (portal proxy)' : ''} in ${snapshot.latencyMs} ms`,
+        baseUrl: snapshot.baseUrl,
+        viaProxy: snapshot.viaProxy,
+        customerCount: snapshot.customerCount,
+        txnCount: snapshot.txnCount,
+        latencyMs: snapshot.latencyMs,
+        checkedAt: new Date().toISOString(),
+        error: null,
+      });
     } catch (error) {
-      setCustomers(demoCustomers());
-      setDataStatus('offline');
-      setDataNote(
-        error instanceof Error
-          ? `${error.message} · showing demo data.`
-          : 'Backend unreachable · showing demo data.',
-      );
+      if (token !== refreshToken.current) return;
+      const message = error instanceof Error ? error.message : 'Backend unreachable.';
+      const keepLive = liveCustomers.current.length > 0;
+      setCustomers(keepLive ? liveCustomers.current : demoCustomers());
+      setConnection((prev) => ({
+        status: 'offline',
+        note: keepLive
+          ? `${message} · keeping the last data pulled from the backend.`
+          : `${message} · showing demo customers until the backend answers.`,
+        baseUrl: prev.baseUrl,
+        viaProxy: prev.viaProxy,
+        customerCount: liveCustomers.current.length,
+        txnCount: liveCustomers.current.reduce((total, item) => total + item.txns.length, 0),
+        latencyMs: null,
+        checkedAt: new Date().toISOString(),
+        error: message,
+      }));
     }
   }, []);
 
@@ -284,12 +329,15 @@ export default function App() {
 
   const resetDemo = () => {
     resetStateStorage();
-    setState(defaultState());
+    refreshToken.current += 1;
+    liveCustomers.current = [];
+    const fresh = defaultState();
+    setState(fresh);
     setCustomers(demoCustomers());
-    setDataStatus('demo');
-    setDataNote('Demo data restored.');
+    setConnection(initialConnection);
     setPage('overview');
     setToast('Demo data reset to the seeded state');
+    void refresh(fresh.backend);
   };
 
   if (!session) {
@@ -347,6 +395,7 @@ export default function App() {
             dataNote={dataNote}
             onRefresh={refreshNow}
             onNotify={setToast}
+            onOpenSettings={() => setPage('settings')}
           />
         )}
         {page === 'transactions' && (
@@ -367,8 +416,7 @@ export default function App() {
         {page === 'settings' && (
           <Settings
             backend={state.backend}
-            dataStatus={dataStatus}
-            dataNote={dataNote}
+            connection={connection}
             session={session}
             devices={state.devices}
             users={state.users as PortalUser[]}

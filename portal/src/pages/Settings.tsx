@@ -1,23 +1,26 @@
 import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  CheckCircle2,
   Database,
   KeyRound,
   Link2,
+  PlugZap,
   RotateCcw,
   Save,
   Server,
   ShieldCheck,
   Smartphone,
   Users,
+  XCircle,
 } from 'lucide-react';
 import { Card, Field, Modal, Pill } from '../components/ui';
-import type { BackendConfig, DataStatus, PortalUser, PosDevice, Session } from '../types';
+import { testConnection } from '../lib/api';
+import type { BackendConfig, DataConnection, PortalUser, PosDevice, Session } from '../types';
 
 interface SettingsProps {
   backend: BackendConfig;
-  dataStatus: DataStatus;
-  dataNote: string;
+  connection: DataConnection;
   session: Session;
   devices: PosDevice[];
   users: PortalUser[];
@@ -29,8 +32,7 @@ interface SettingsProps {
 
 export function Settings({
   backend,
-  dataStatus,
-  dataNote,
+  connection,
   session,
   devices,
   users,
@@ -43,6 +45,10 @@ export function Settings({
   const [password, setPassword] = useState(backend.password);
   const [enabled, setEnabled] = useState(backend.enabled);
   const [resetOpen, setResetOpen] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const dataStatus = connection.status;
+  const dataNote = connection.note;
 
   useEffect(() => {
     setBaseUrl(backend.baseUrl);
@@ -53,6 +59,27 @@ export function Settings({
 
   const save = () => {
     onSaveBackend({ baseUrl: baseUrl.trim(), username: username.trim(), password, enabled });
+  };
+
+  const test = async () => {
+    setTesting(true);
+    setTestResult(null);
+    try {
+      const report = await testConnection({ baseUrl, username, password, enabled: true });
+      setTestResult({
+        ok: true,
+        text: `Connected to ${report.baseUrl}${
+          report.viaProxy ? ' through the portal proxy' : ''
+        } as ${report.username} (${report.role}) — ${report.customerCount} customers in ${report.latencyMs} ms.`,
+      });
+    } catch (error) {
+      setTestResult({
+        ok: false,
+        text: error instanceof Error ? error.message : 'The backend did not answer.',
+      });
+    } finally {
+      setTesting(false);
+    }
   };
 
   return (
@@ -80,11 +107,14 @@ export function Settings({
           action={<Server size={17} />}
         >
           <div className="form-grid">
-            <Field label="Backend URL" hint="Base URL of the Spring Boot app, no trailing slash needed.">
+            <Field
+              label="Backend URL"
+              hint="Leave empty to use this portal's own /api proxy (recommended). Otherwise the backend base URL, e.g. http://localhost:8080."
+            >
               <input
                 value={baseUrl}
                 onChange={(event) => setBaseUrl(event.target.value)}
-                placeholder="http://localhost:8080"
+                placeholder="Empty = /api via the portal proxy"
               />
             </Field>
             <div className="form-row">
@@ -117,12 +147,52 @@ export function Settings({
               <button className="btn secondary" onClick={onRefresh}>
                 <RotateCcw size={16} /> Re-pull now
               </button>
+              <button className="btn secondary" onClick={test} disabled={testing}>
+                <PlugZap size={16} /> {testing ? 'Testing…' : 'Test connection'}
+              </button>
             </div>
           </div>
+
+          {testResult && (
+            <div className={`alert ${testResult.ok ? 'ok' : 'danger'}`}>
+              {testResult.ok ? <CheckCircle2 size={16} /> : <XCircle size={16} />}
+              <span>{testResult.text}</span>
+            </div>
+          )}
 
           <div className={`connection-note ${dataStatus}`}>
             <Link2 size={16} />
             <span>{dataNote}</span>
+          </div>
+
+          <div className="data-grid">
+            <div className="data-row">
+              <span>Resolved backend</span>
+              <strong className="mono">{connection.baseUrl ?? 'not connected yet'}</strong>
+            </div>
+            <div className="data-row">
+              <span>Route</span>
+              <strong>
+                {connection.baseUrl
+                  ? connection.viaProxy
+                    ? 'Same-origin /api through the portal proxy'
+                    : 'Direct call from the browser'
+                  : '—'}
+              </strong>
+            </div>
+            <div className="data-row">
+              <span>Last check</span>
+              <strong>
+                {connection.checkedAt ? new Date(connection.checkedAt).toLocaleString('en-IN') : 'never'}
+              </strong>
+            </div>
+            <div className="data-row">
+              <span>Pulled</span>
+              <strong>
+                {connection.customerCount} customers · {connection.txnCount} movements
+                {connection.latencyMs ? ` · ${connection.latencyMs} ms` : ''}
+              </strong>
+            </div>
           </div>
 
           <div className="endpoint-list">
@@ -219,8 +289,9 @@ export function Settings({
             <div>
               <strong>Start the Spring backend</strong>
               <span>
-                <code>mvn spring-boot:run</code> then confirm{' '}
-                <code>{backend.baseUrl}/api/customers</code> answers with a token.
+                <code>mvn spring-boot:run</code> in <code>backend/</code>, then start the portal: it
+                proxies <code>/api</code> to <code>http://localhost:8080</code> (override the target
+                with <code>BACKEND_URL=… npm run dev</code>).
               </span>
             </div>
           </li>

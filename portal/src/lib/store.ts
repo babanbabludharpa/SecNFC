@@ -1,5 +1,14 @@
 import { defaultState, seedDevices, seedRoles, seedUsers, defaultBackend } from '../data/seed';
-import type { PortalState, Session } from '../types';
+import type { BackendConfig, PortalState, Session } from '../types';
+
+/** Older builds hardcoded http://localhost:8080; the same-origin proxy replaces it. */
+function migrateBackend(saved: Partial<BackendConfig>): BackendConfig {
+  const backend = { ...defaultBackend(), ...saved };
+  if (/^https?:\/\/(localhost|127\.0\.0\.1):8080\/?$/.test(backend.baseUrl.trim())) {
+    backend.baseUrl = '';
+  }
+  return backend;
+}
 
 const STATE_KEY = 'pos-portal:state:v1';
 const SESSION_KEY = 'pos-portal:session:v1';
@@ -13,7 +22,7 @@ export function loadState(): PortalState {
       devices: Array.isArray(parsed.devices) ? parsed.devices : seedDevices(),
       roles: Array.isArray(parsed.roles) ? parsed.roles : seedRoles(),
       users: Array.isArray(parsed.users) ? parsed.users : seedUsers(),
-      backend: { ...defaultBackend(), ...(parsed.backend ?? {}) },
+      backend: migrateBackend(parsed.backend ?? {}),
     };
   } catch {
     return defaultState();

@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowDownLeft,
   ArrowUpRight,
   QrCode,
@@ -19,9 +20,17 @@ interface CustomersProps {
   dataNote: string;
   onRefresh: () => void;
   onNotify: (message: string) => void;
+  onOpenSettings: () => void;
 }
 
-export function Customers({ customers, dataStatus, dataNote, onRefresh, onNotify }: CustomersProps) {
+export function Customers({
+  customers,
+  dataStatus,
+  dataNote,
+  onRefresh,
+  onNotify,
+  onOpenSettings,
+}: CustomersProps) {
   const [query, setQuery] = useState('');
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const totals = ledgerTotals(customers);
@@ -46,6 +55,18 @@ export function Customers({ customers, dataStatus, dataNote, onRefresh, onNotify
           Re-pull customers
         </button>
       </div>
+
+      {dataStatus === 'offline' && (
+        <div className="alert warn">
+          <AlertTriangle size={16} />
+          <span>
+            {dataNote}{' '}
+            <button className="link-btn" onClick={onOpenSettings}>
+              Open settings
+            </button>
+          </span>
+        </div>
+      )}
 
       <div className="stat-grid four">
         <Stat label="Customers" value={`${totals.customers}`} note={`${totals.wallets} wallets issued`} />
