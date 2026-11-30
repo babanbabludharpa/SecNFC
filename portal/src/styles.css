@@ -2318,6 +2318,69 @@ code {
   letter-spacing: 0.06em;
 }
 
+.handover-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  padding: 12px 14px;
+}
+
+.handover-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--ink-2);
+  flex-wrap: wrap;
+}
+
+.handover-head svg {
+  color: var(--orange);
+  flex: 0 0 auto;
+}
+
+.handover-head span {
+  color: var(--muted);
+  font-size: 11.6px;
+}
+
+.handover-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.handover-grid div {
+  background: var(--orange-soft);
+  border: 1px dashed #ffcf9f;
+  border-radius: 9px;
+  padding: 8px 10px;
+}
+
+.handover-grid span {
+  display: block;
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: #a95400;
+}
+
+.handover-grid strong {
+  display: block;
+  font-size: 14px;
+  color: #8a4300;
+  letter-spacing: 0.04em;
+  word-break: break-all;
+}
+
+.handover-card > .btn {
+  align-self: flex-start;
+}
+
 .success-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -2951,6 +3014,7 @@ code {
   .form-row,
   .review-grid,
   .success-grid,
+  .handover-grid,
   .split-stats {
     grid-template-columns: 1fr;
   }

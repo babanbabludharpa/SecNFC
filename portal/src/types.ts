@@ -45,6 +45,9 @@ export interface PosDevice {
   enrolledAt: string;
   enrolledBy: string;
   enrollmentMethod: string;
+  loginUsername: string;
+  loginPassword: string;
+  loginIssuedAt: string;
   lastHeartbeat: string | null;
   battery: number | null;
   connectivity: string;

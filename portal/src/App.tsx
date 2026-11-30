@@ -8,7 +8,7 @@ import { Customers } from './pages/Customers';
 import { Transactions } from './pages/Transactions';
 import { Access } from './pages/Access';
 import { Settings } from './pages/Settings';
-import { defaultState, demoCustomers } from './data/seed';
+import { defaultState, demoCustomers, issueLoginPassword, loginUsernameFor } from './data/seed';
 import { loadBackend } from './lib/api';
 import { inr } from './lib/format';
 import {
@@ -226,8 +226,10 @@ export default function App() {
       1000,
     );
     const actor = session?.username ?? 'superadmin';
+    const id = `POS-${highest + 1}`;
+    const loginUsername = loginUsernameFor(id);
     const device: PosDevice = {
-      id: `POS-${highest + 1}`,
+      id,
       serial: draft.serial,
       model: draft.model,
       imei: draft.imei,
@@ -241,6 +243,9 @@ export default function App() {
       enrolledAt: now,
       enrolledBy: actor,
       enrollmentMethod: draft.enrollmentMethod,
+      loginUsername,
+      loginPassword: issueLoginPassword(),
+      loginIssuedAt: now,
       lastHeartbeat: now,
       battery: 100,
       connectivity: 'Wi-Fi · activation handshake ok',
@@ -264,7 +269,7 @@ export default function App() {
         {
           at: now,
           kind: 'ENROLLED',
-          note: `Activated by ${draft.enrollmentMethod} · code ${draft.activationCode}${
+          note: `Activated by ${draft.enrollmentMethod} · code ${draft.activationCode} · login ${loginUsername}${
             draft.notes ? ` · note: ${draft.notes}` : ''
           }`,
           actor,

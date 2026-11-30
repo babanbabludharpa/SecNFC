@@ -11,7 +11,6 @@ import {
   Loader2,
   QrCode,
   ScanLine,
-  ShieldCheck,
   Smartphone,
   UserRound,
 } from 'lucide-react';
@@ -27,7 +26,7 @@ interface EnrollProps {
   onNotify: (message: string) => void;
 }
 
-const MODELS = ['Sunmi P2 Pro', 'Sunmi V2s', 'Verifone X990', 'PAX A920 Pro', 'Newland N910'];
+const MODELS = ['Wepsol HOOKS 2.0', 'Android Device'];
 const STEPS = ['Device details', 'Scan & activate', 'Assignment & deposit', 'Review'];
 
 interface FormState {
@@ -69,6 +68,7 @@ export function Enroll({ devices, session, onEnroll, onNavigate, onNotify }: Enr
   const [confirmed, setConfirmed] = useState(false);
   const [created, setCreated] = useState<PosDevice | null>(null);
   const [copied, setCopied] = useState(false);
+  const [loginCopied, setLoginCopied] = useState(false);
 
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) => {
     setForm((prev) => ({ ...prev, [key]: value }));
@@ -137,6 +137,7 @@ export function Enroll({ devices, session, onEnroll, onNavigate, onNotify }: Enr
     setStep(0);
     setConfirmed(false);
     setCopied(false);
+    setLoginCopied(false);
     setScanned(false);
     setForm({
       serial: '',
@@ -163,10 +164,7 @@ export function Enroll({ devices, session, onEnroll, onNavigate, onNotify }: Enr
           <h2>
             {created.id} is live on {created.branch}
           </h2>
-          <p>
-            The secure element was keyed, the dynamic QR was issued and the terminal completed its
-            activation handshake. It now appears in the fleet with the deposit attached.
-          </p>
+          <p>Deposit recorded and the terminal is on the fleet.</p>
 
           <div className="activation-code">
             <div>
@@ -181,6 +179,36 @@ export function Enroll({ devices, session, onEnroll, onNavigate, onNotify }: Enr
               }}
             >
               {copied ? <Check size={15} /> : <Copy size={15} />} {copied ? 'Copied' : 'Copy'}
+            </button>
+          </div>
+
+          <div className="handover-card">
+            <div className="handover-head">
+              <KeyRound size={15} />
+              <strong>Customer login</strong>
+              <span>Hand over and ask the customer to store it.</span>
+            </div>
+            <div className="handover-grid">
+              <div>
+                <span>Username</span>
+                <strong className="mono">{created.loginUsername}</strong>
+              </div>
+              <div>
+                <span>Password</span>
+                <strong className="mono">{created.loginPassword}</strong>
+              </div>
+            </div>
+            <button
+              className="btn ghost sm"
+              onClick={() => {
+                void navigator.clipboard?.writeText(
+                  `Username: ${created.loginUsername}\nPassword: ${created.loginPassword}`,
+                );
+                setLoginCopied(true);
+              }}
+            >
+              {loginCopied ? <Check size={15} /> : <Copy size={15} />}{' '}
+              {loginCopied ? 'Copied' : 'Copy login'}
             </button>
           </div>
 
@@ -211,10 +239,7 @@ export function Enroll({ devices, session, onEnroll, onNavigate, onNotify }: Enr
       <div className="page-head">
         <div>
           <h2>Scan-to-enroll a new terminal</h2>
-          <p>
-            Enrolling {session.username} · device records are demo state. Fields mirror what the
-            merchant app writes when a POS is paired.
-          </p>
+          <p>Enrolling as {session.username}.</p>
         </div>
         <Pill tone="brand">Step {step + 1} of {STEPS.length}</Pill>
       </div>
@@ -269,10 +294,6 @@ export function Enroll({ devices, session, onEnroll, onNavigate, onNotify }: Enr
                   <Field label="Firmware build" error={errors.firmware}>
                     <input value={form.firmware} onChange={(event) => set('firmware', event.target.value)} />
                   </Field>
-                </div>
-                <div className="hint-strip">
-                  <ShieldCheck size={16} />
-                  Identity is cross-checked against the terminal's secure element at activation.
                 </div>
               </div>
             )}
@@ -348,7 +369,7 @@ export function Enroll({ devices, session, onEnroll, onNavigate, onNotify }: Enr
                   <Field
                     label="Security deposit (₹)"
                     error={errors.deposit}
-                    hint="Mock collection — no money moves in this demo."
+                    hint="No money moves in this demo."
                   >
                     <input
                       value={form.deposit}

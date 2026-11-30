@@ -16,12 +16,28 @@ function daysAgo(days: number): string {
   return new Date(Date.now() - days * 86_400_000).toISOString();
 }
 
+const PASSWORD_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+/** Display-only handover password: the portal never authenticates with it. */
+export function issueLoginPassword(): string {
+  const block = () =>
+    Array.from(
+      { length: 4 },
+      () => PASSWORD_ALPHABET[Math.floor(Math.random() * PASSWORD_ALPHABET.length)],
+    ).join('');
+  return `${block()}-${block()}`;
+}
+
+export function loginUsernameFor(deviceId: string): string {
+  return `pos${deviceId.replace(/\D/g, '') || '0000'}`;
+}
+
 export function seedDevices(): PosDevice[] {
   return [
     {
       id: 'POS-1001',
-      serial: 'SLX-9F2A-1001',
-      model: 'Sunmi P2 Pro',
+      serial: '25FAT00126',
+      model: 'Wepsol HOOKS 2.0',
       imei: '356938035643809',
       firmware: '2.4.1',
       appVersion: '3.2.0',
@@ -33,6 +49,9 @@ export function seedDevices(): PosDevice[] {
       enrolledAt: daysAgo(46),
       enrolledBy: 'superadmin',
       enrollmentMethod: 'QR scan',
+      loginUsername: 'pos1001',
+      loginPassword: 'KX4P-92MF',
+      loginIssuedAt: daysAgo(46),
       lastHeartbeat: hoursAgo(0.1),
       battery: 92,
       connectivity: 'Wi-Fi · strong',
@@ -49,8 +68,8 @@ export function seedDevices(): PosDevice[] {
     },
     {
       id: 'POS-1002',
-      serial: 'SLX-9F2A-1002',
-      model: 'Sunmi V2s',
+      serial: '9F1FNSN22002',
+      model: 'Android Device',
       imei: '356938035643817',
       firmware: '2.4.1',
       appVersion: '3.2.0',
@@ -62,6 +81,9 @@ export function seedDevices(): PosDevice[] {
       enrolledAt: daysAgo(31),
       enrolledBy: 'superadmin',
       enrollmentMethod: 'QR scan',
+      loginUsername: 'pos1002',
+      loginPassword: 'TM77-4QWK',
+      loginIssuedAt: daysAgo(31),
       lastHeartbeat: hoursAgo(0.4),
       battery: 78,
       connectivity: 'Wi-Fi · fair',

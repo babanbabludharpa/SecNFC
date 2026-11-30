@@ -1,5 +1,13 @@
-import { defaultState, seedDevices, seedRoles, seedUsers, defaultBackend } from '../data/seed';
-import type { BackendConfig, PortalState, Session } from '../types';
+import {
+  defaultState,
+  issueLoginPassword,
+  loginUsernameFor,
+  seedDevices,
+  seedRoles,
+  seedUsers,
+  defaultBackend,
+} from '../data/seed';
+import type { BackendConfig, PortalState, PosDevice, Session } from '../types';
 
 /** Older builds hardcoded http://localhost:8080; the same-origin proxy replaces it. */
 function migrateBackend(saved: Partial<BackendConfig>): BackendConfig {
@@ -8,6 +16,16 @@ function migrateBackend(saved: Partial<BackendConfig>): BackendConfig {
     backend.baseUrl = '';
   }
   return backend;
+}
+
+function withLogin(device: PosDevice): PosDevice {
+  if (device.loginUsername && device.loginPassword) return device;
+  return {
+    ...device,
+    loginUsername: device.loginUsername || loginUsernameFor(device.id),
+    loginPassword: device.loginPassword || issueLoginPassword(),
+    loginIssuedAt: device.loginIssuedAt || device.enrolledAt,
+  };
 }
 
 const STATE_KEY = 'pos-portal:state:v1';
@@ -19,7 +37,7 @@ export function loadState(): PortalState {
     if (!raw) return defaultState();
     const parsed = JSON.parse(raw) as Partial<PortalState>;
     return {
-      devices: Array.isArray(parsed.devices) ? parsed.devices : seedDevices(),
+      devices: Array.isArray(parsed.devices) ? parsed.devices.map(withLogin) : seedDevices(),
       roles: Array.isArray(parsed.roles) ? parsed.roles : seedRoles(),
       users: Array.isArray(parsed.users) ? parsed.users : seedUsers(),
       backend: migrateBackend(parsed.backend ?? {}),

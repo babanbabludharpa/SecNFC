@@ -100,8 +100,8 @@ export function Devices({ devices, session, onAction, onNavigate }: DevicesProps
         <div>
           <h2>Fleet of {devices.length} terminals</h2>
           <p>
-            {activeCount} live · {devices.length - activeCount} flagged. Both seeded POS units are
-            already enrolled — use the actions to show revocation, loss, theft and reassignment.
+            {activeCount} live · {devices.length - activeCount} flagged. Use the actions for
+            revocation, loss, theft and reassignment.
           </p>
         </div>
         <button className="btn primary" onClick={() => onNavigate('enroll')}>
@@ -273,6 +273,20 @@ export function Devices({ devices, session, onAction, onNavigate }: DevicesProps
 
           <section className="drawer-section">
             <h4>
+              <KeyRound size={15} /> Customer login
+            </h4>
+            <div className="data-grid">
+              <DataRow label="Username" value={<span className="mono">{selected.loginUsername}</span>} />
+              <DataRow label="Password" value={<span className="mono">{selected.loginPassword}</span>} />
+              <DataRow label="Issued" value={dateTime(selected.loginIssuedAt)} />
+            </div>
+            <p className="muted small">
+              Handed to the customer at enrollment. Display only — the portal does not sign in with it.
+            </p>
+          </section>
+
+          <section className="drawer-section">
+            <h4>
               <ShieldCheck size={15} /> Readiness
             </h4>
             <ul className="readiness-list">
@@ -305,9 +319,7 @@ export function Devices({ devices, session, onAction, onNavigate }: DevicesProps
               </div>
               <Pill tone="ok">Collected</Pill>
             </div>
-            <p className="muted small">
-              Mock deposit record. Refunds are shown in the activity trail; no money moves in this demo.
-            </p>
+            <p className="muted small">Deposit record only; no money moves in this demo.</p>
           </section>
 
           <section className="drawer-section">
