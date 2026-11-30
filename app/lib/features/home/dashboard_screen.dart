@@ -32,86 +32,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
   List<CustomerSummary> _results = [];
   bool _searching = false;
   String? _error;
-  int _pending = 0;
-  String? _autoSyncNote;
-  bool _autoSyncOk = false;
 
   @override
   void initState() {
     super.initState();
-    _refreshPending();
-    _autoSync();
-  }
-
-  /// Background sync attempt whenever the dashboard opens with network.
-  /// The outcome is surfaced (not swallowed): a failed auto-sync now shows a
-  /// one-line note so the badge count makes sense, and a successful sync
-  /// records the synced counters (clean-sync state for the offline rules).
-  Future<void> _autoSync() async {
-    final session = context.read<Session>();
-    if (session.deviceId == null) return;
-    try {
-      final items = await session.db.pendingTxns();
-      if (items.isEmpty) return;
-      final resp = await session.api
-          .sync(session.deviceId!, items.map((t) => t.toSyncJson()).toList());
-      final done = resp.results
-          .where((r) => r.status == 'APPLIED' || r.status == 'DUPLICATE')
-          .map((r) => r.idempotencyKey)
-          .toList();
-      // permanently rejected items leave the active queue (recorded with reason)
-      final permRejected = resp.results
-          .where((r) => r.status.startsWith('REJECTED') && !r.retryable)
-          .map((r) => r.idempotencyKey)
-          .toList();
-      await session.db.deletePending([...done, ...permRejected]);
-      if (permRejected.isNotEmpty) {
-        await session.db.recordRejected(resp.results
-            .where((r) => r.status.startsWith('REJECTED') && !r.retryable)
-            .map((r) => RejectedTxn(
-                  idempotencyKey: r.idempotencyKey,
-                  walletCode: '?',
-                  amountPaise: 0,
-                  reason:
-                      '${r.status}${r.message == null ? '' : ': ${r.message}'}',
-                  rejectedAt: DateTime.now().toIso8601String(),
-                ))
-            .toList());
-      }
-      // Track confirmed counters per wallet (clean-sync state).
-      for (final t in items) {
-        for (final r in resp.results) {
-          if (r.idempotencyKey == t.idempotencyKey &&
-              (r.status == 'APPLIED' || r.status == 'DUPLICATE')) {
-            await session.db.bumpSyncedCounter(t.walletCode, t.counter);
-          }
-        }
-      }
-      _refreshPending();
-      if (mounted) {
-        setState(() {
-          _autoSyncOk = true;
-          _autoSyncNote =
-              'Auto-sync: ${resp.applied} applied, ${resp.duplicates} duplicates, '
-              '${resp.rejected} rejected${permRejected.isNotEmpty ? ' (see offline queue)' : ''}';
-        });
-      }
-    } catch (_) {
-      // still offline - the manual queue screen reports details
-      if (mounted) {
-        setState(() {
-          _autoSyncOk = false;
-          _autoSyncNote =
-              'Auto-sync failed (offline). Open the offline queue to retry.';
-        });
-      }
-    }
-  }
-
-  Future<void> _refreshPending() async {
-    final session = context.read<Session>();
-    final count = await session.db.pendingCount();
-    if (mounted) setState(() => _pending = count);
+    // The queue syncs itself the moment the POS has network (SyncService runs
+    // app-wide). Opening the dashboard just nudges it once so a pending batch
+    // goes out right now instead of on the next tick.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      context.read<Session>().sync.kick();
+    });
   }
 
   Future<void> _search(String q) async {
@@ -137,14 +68,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
   @override
   Widget build(BuildContext context) {
     final session = context.watch<Session>();
+    // App-wide background sync state: rebuilt whenever a sync attempt finishes
+    // or the queue length changes (Session forwards SyncService notifications).
+    final sync = session.sync;
     final isAdmin = (session.role ?? 'CASHIER') == 'ADMIN';
     return Scaffold(
       appBar: AppBar(
         title: Text(isAdmin ? 'NFC Wallet - Retailer' : 'NFC Wallet - Terminal'),
         actions: [
           Badge(
-            isLabelVisible: _pending > 0,
-            label: Text('$_pending'),
+            isLabelVisible: sync.pending > 0,
+            label: Text('${sync.pending}'),
             child: IconButton(
               icon: const Icon(Icons.cloud_sync),
               tooltip: 'Offline queue',
@@ -153,7 +87,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     context,
                     MaterialPageRoute(
                         builder: (_) => const OfflineQueueScreen()));
-                _refreshPending();
+                sync.kick();
               },
             ),
           ),
@@ -163,19 +97,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
             onPressed: () async {
               await Navigator.push(context,
                   MaterialPageRoute(builder: (_) => const SettingsScreen()));
-              _refreshPending();
+              sync.refreshPending();
             },
           ),
         ],
       ),
       body: RefreshIndicator(
         onRefresh: () async {
-          if (isAdmin) {
-            await _search(_searchCtrl.text);
-          } else {
-            await _autoSync();
-            _refreshPending();
-          }
+          await sync.flush(force: true);
+          if (isAdmin) await _search(_searchCtrl.text);
         },
         child: ListView(
           padding: const EdgeInsets.all(16),
@@ -206,13 +136,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       'POS device #${session.deviceId} - enrolled and ready'),
                 ),
               ),
-            if (_autoSyncNote != null)
+            if (sync.lastNote != null)
               Padding(
                 padding: const EdgeInsets.only(top: 8),
                 child: Text(
-                  _autoSyncNote!,
+                  sync.lastNote!,
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: _autoSyncOk
+                        color: sync.lastOk
                             ? const Color(0xFF2E7D32)
                             : Theme.of(context).colorScheme.error,
                       ),
@@ -230,7 +160,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   () async {
                 await Navigator.push(context,
                     MaterialPageRoute(builder: (_) => const PayScreen()));
-                _refreshPending();
+                // A tap payment may have queued an offline txn: push it now.
+                sync.kick();
               }),
               _actionTile(context, Icons.qr_code_scanner, 'Scan QR to pay',
                   'Scan the printed QR card; the customer enters their PIN',
@@ -240,13 +171,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
               }),
               const SizedBox(height: 24),
               _actionTile(context, Icons.cloud_sync, 'Offline queue',
-                  '$_pending unsynced transaction(s) - sync when back online',
+                  '${sync.pending} unsynced transaction(s) - sync automatically '
+                  'the moment the POS is back online',
                   () async {
                 await Navigator.push(
                     context,
                     MaterialPageRoute(
                         builder: (_) => const OfflineQueueScreen()));
-                _refreshPending();
+                sync.kick();
               }),
             ],
 
@@ -301,7 +233,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                               builder: (_) => CustomerDetailScreen(
                                   customerId: c.id)));
                       _search(_searchCtrl.text);
-                      _refreshPending();
+                      sync.kick();
                     },
                   )),
               const SizedBox(height: 24),
@@ -319,7 +251,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   () async {
                 await Navigator.push(context,
                     MaterialPageRoute(builder: (_) => const PayScreen()));
-                _refreshPending();
+                // A tap payment may have queued an offline txn: push it now.
+                sync.kick();
               }),
               _actionTile(context, Icons.qr_code_scanner, 'Scan QR to pay',
                   'Scan the printed QR card; the customer enters their PIN',

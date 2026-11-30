@@ -7,6 +7,7 @@ import 'device_keys.dart';
 import 'local_db.dart';
 import 'models.dart';
 import 'secure_store.dart';
+import 'sync_service.dart';
 import 'wallet_crypto.dart';
 
 /// App session state: auth, device identity, local database, wallet-key cache.
@@ -14,6 +15,15 @@ class Session extends ChangeNotifier {
   final ApiClient api = ApiClient();
   final DeviceKeys deviceKeys = DeviceKeys();
   final LocalDb db = LocalDb();
+
+  /// App-wide offline-queue sync: pushes queued payments the moment this POS
+  /// has network again, without waiting for a screen to be opened.
+  late final SyncService sync = SyncService(
+    api: api,
+    db: db,
+    deviceId: () => deviceId,
+    loggedIn: () => loggedIn,
+  );
 
   bool booting = true;
   bool loggedIn = false;
@@ -48,6 +58,9 @@ class Session extends ChangeNotifier {
       await SecureStore.write(SecureStore.kRefreshToken, r);
     };
     api.onSessionExpired = () => _forceLogout();
+    // Screens watch Session, so a sync in the background (applied / rejected /
+    // queued count) refreshes badges and notes without extra wiring.
+    sync.addListener(notifyListeners);
   }
 
   Future<void> bootstrap() async {
@@ -77,6 +90,9 @@ class Session extends ChangeNotifier {
 
     booting = false;
     notifyListeners();
+
+    // Resume the queue as soon as the app starts, not when a screen opens.
+    if (loggedIn) sync.start();
   }
 
   /// Change the server the app talks to. Takes effect on the very next
@@ -89,6 +105,9 @@ class Session extends ChangeNotifier {
     api.setBaseUrl(baseUrl);
     notifyListeners();
     await SecureStore.write(SecureStore.kBaseUrl, baseUrl);
+
+    // A new address should pick up the queue immediately.
+    sync.kick();
   }
 
   Future<void> login(String user, String password) async {
@@ -104,6 +123,9 @@ class Session extends ChangeNotifier {
     await SecureStore.write(SecureStore.kRole, s.role);
     await SecureStore.write(SecureStore.kMerchantId, s.merchantId.toString());
     notifyListeners();
+
+    // Start/retry the background queue right after signing in.
+    sync.start();
   }
 
   Future<void> enrollThisDevice(String name) async {
@@ -132,9 +154,19 @@ class Session extends ChangeNotifier {
     await _forceLogout();
   }
 
+  @override
+  void dispose() {
+    // The background sync timer and the lifecycle observer live with the
+    // session: stop them when the provider tears it down.
+    sync.removeListener(notifyListeners);
+    sync.dispose();
+    super.dispose();
+  }
+
   Future<void> _forceLogout() async {
     await SecureStore.clearSession();
     deviceKeys.clearWalletKeyCache();
+    sync.pause();
     api.setTokens(null, null);
     loggedIn = false;
     username = null;

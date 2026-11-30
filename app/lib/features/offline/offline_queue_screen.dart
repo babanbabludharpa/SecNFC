@@ -3,15 +3,21 @@ import 'package:provider/provider.dart';
 
 import '../../core/models.dart';
 import '../../core/session.dart';
+import '../../core/sync_service.dart';
 
-/// The offline queue: every unsynced signed transaction, with a manual Sync now.
-/// Auto-sync happens whenever the dashboard is opened with network available.
+/// The offline queue: every unsynced signed transaction.
 ///
-/// Sync outcome handling (the fix for the "it does not sync" bug):
+/// The queue is no longer waiting to be pushed by hand: [SyncService] runs for
+/// the whole session and syncs the moment the POS has network again (right
+/// after a payment is queued, when the app returns to the foreground, and then
+/// every few seconds while items remain). This screen shows the queue, the
+/// latest automatic result, and keeps a manual "Sync now" for a forced retry.
+///
+/// Sync outcome handling:
 ///  - APPLIED / DUPLICATE items are removed from the queue;
-///  - REJECTED items marked retryable STAY queued and retry next time;
-///    (cross-terminal items are applied immediately now - the sync accepts
-///    them out of order, so a second POS no longer blocks on this queue)
+///  - REJECTED items marked retryable STAY queued and retry automatically
+///    (cross-terminal items are applied out of order, so a second POS no longer
+///    blocks on this queue);
 ///  - permanently rejected items are dropped from the active queue and kept
 ///    only in a local "rejected" list with the server's reason. Left queued,
 ///    they would block the wallet's offline exposure on this device forever
@@ -27,10 +33,32 @@ class _OfflineQueueScreenState extends State<OfflineQueueScreen> {
   List<PendingTxn> _items = [];
   bool _busy = false;
   String? _summary;
+  SyncService? _sync;
 
   @override
   void initState() {
     super.initState();
+    _load();
+    // Follow the background sync so this list shrinks by itself the moment the
+    // POS is back online, without pulling to refresh.
+    final sync = context.read<Session>().sync;
+    _sync = sync..addListener(_onSyncChanged);
+    sync.refreshPending();
+    sync.kick();
+  }
+
+  @override
+  void dispose() {
+    _sync?.removeListener(_onSyncChanged);
+    super.dispose();
+  }
+
+  void _onSyncChanged() {
+    if (!mounted) return;
+    final note = _sync?.lastNote;
+    if (note != null && !_busy) {
+      setState(() => _summary = note);
+    }
     _load();
   }
 
@@ -47,79 +75,23 @@ class _OfflineQueueScreenState extends State<OfflineQueueScreen> {
     }
     setState(() => _busy = true);
     try {
-      final items = await session.db.pendingTxns();
-      if (items.isEmpty) {
-        setState(() => _summary = 'Queue is empty.');
-        return;
-      }
-      final resp = await session.api
-          .sync(session.deviceId!, items.map((t) => t.toSyncJson()).toList());
-
-      final removeKeys = <String>[];
-      final buffer = StringBuffer(
-          'Synced: ${resp.applied} applied, ${resp.duplicates} duplicates'
-          ', ${resp.rejected} rejected.');
-      for (final r in resp.results) {
-        if (r.status == 'APPLIED' || r.status == 'DUPLICATE') {
-          removeKeys.add(r.idempotencyKey);
-        } else if (r.retryable) {
-          // keep it queued; it applies once the other terminal's items land
-          buffer.write('\n- ...: ${r.status} (kept for retry - another '
-              'terminal has earlier pending items for this wallet)');
+      final report = await session.sync.flush(force: true);
+      if (!mounted) return;
+      setState(() {
+        if (report == null) {
+          _summary = session.sync.lastNote ??
+              'Sync failed (offline). The POS retries automatically when it is '
+                  'back online.';
+        } else if (report.didSomething || report.kept > 0) {
+          _summary = report.summary;
         } else {
-          // permanently rejected: drop from the active queue (recorded below);
-          // the server never debited it, and the card's balance self-corrects
-          // on the next server-authorized write.
-          removeKeys.add(r.idempotencyKey);
+          _summary = 'Queue is empty. All payments are synced.';
         }
-      }
-      await session.db.deletePending(removeKeys);
-      await session.db.recordRejected(resp.results
-          .where((r) =>
-              r.status != 'APPLIED' &&
-              r.status != 'DUPLICATE' &&
-              !r.retryable)
-          .map((r) => RejectedTxn(
-                idempotencyKey: r.idempotencyKey,
-                walletCode: _walletCodeOf(items, r.idempotencyKey),
-                amountPaise: _amountOf(items, r.idempotencyKey),
-                reason: '${r.status}${r.message == null ? '' : ': ${r.message}'}',
-                rejectedAt: DateTime.now().toIso8601String(),
-              ))
-          .toList());
+      });
       await _load();
-
-      final rejected = resp.results
-          .where((r) => r.status.startsWith('REJECTED') && !r.retryable)
-          .toList();
-      for (final r in rejected) {
-        buffer.write(
-            '\n- ${r.idempotencyKey.substring(0, 8)}...: ${r.status} ${r.message ?? ''}');
-      }
-      if (resp.results.any((r) => r.status == 'REJECTED_ROLLBACK')) {
-        buffer.write(
-            '\nWARNING: rollback detected - the affected wallet was FROZEN by the server.');
-      }
-      setState(() => _summary = buffer.toString());
-    } catch (e) {
-      setState(() => _summary = 'Sync failed (offline?): $e');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
-  }
-
-  static String _walletCodeOf(List<PendingTxn> items, String key) {
-    for (final t in items) {
-      if (t.idempotencyKey == key) return t.walletCode;
-    }
-    return '?';
-  }
-
-  static int _amountOf(List<PendingTxn> items, String key) {
-    for (final t in items) {
-      if (t.idempotencyKey == key) return t.amountPaise;
-    }
-    return 0;
   }
 
   @override
@@ -129,17 +101,29 @@ class _OfflineQueueScreenState extends State<OfflineQueueScreen> {
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.all(16),
-            child: Row(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(
-                  child: Text('${_items.length} unsynced transaction(s), total '
-                      'Rs ${(_items.fold<int>(0, (s, t) => s + t.amountPaise) / 100).toStringAsFixed(2)}'),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                          '${_items.length} unsynced transaction(s), total '
+                          'Rs ${(_items.fold<int>(0, (s, t) => s + t.amountPaise) / 100).toStringAsFixed(2)}'),
+                    ),
+                    FilledButton.icon(
+                      onPressed: _busy ? null : _syncNow,
+                      icon: const Icon(Icons.cloud_sync),
+                      label: const Text('Sync now'),
+                    ),
+                  ],
                 ),
-                FilledButton.icon(
-                  onPressed: _busy ? null : _syncNow,
-                  icon: const Icon(Icons.cloud_sync),
-                  label: const Text('Sync now'),
+                const SizedBox(height: 4),
+                Text(
+                  'Syncs automatically - queued payments are pushed the moment '
+                  'this POS has network again.',
+                  style: Theme.of(context).textTheme.bodySmall,
                 ),
               ],
             ),

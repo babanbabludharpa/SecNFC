@@ -449,6 +449,11 @@ class TagIo {
         '${newRecord.balancePaise / 100}, counter ${newRecord.counter}, '
         'queued for sync', tag: 'FLOW');
 
+    // Do not wait for a screen or a manual "Sync now": if this POS is actually
+    // online (the offline path was chosen because the tap could not reach the
+    // server), push the item immediately.
+    session.sync.kick();
+
     return newRecord;
   }
 }
