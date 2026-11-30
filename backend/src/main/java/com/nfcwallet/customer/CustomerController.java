@@ -1,7 +1,7 @@
 package com.nfcwallet.customer;
 
 import com.nfcwallet.config.JwtAuthFilter;
-import com.nfcwallet.ledger.PaymentTxn;
+import com.nfcwallet.ledger.LedgerService;
 import com.nfcwallet.tag.NfcTag;
 import com.nfcwallet.wallet.Wallet;
 import jakarta.validation.Valid;
@@ -21,7 +21,11 @@ import java.util.Optional;
 public class CustomerController {
 
     private final CustomerService customers;
+    private final LedgerService ledger;
     private final com.nfcwallet.qr.QrCredentialRepository qrCredentials;
+
+    /** How many recent movements the customer screen shows. */
+    private static final int HISTORY_LIMIT = 10;
 
     public record CreateCustomerRequest(
             @NotBlank @Size(max = 120) String name,
@@ -34,7 +38,8 @@ public class CustomerController {
                              String qrId, String qrStatus) {}
 
     public record TxnView(long id, long amountPaise, String narration, String channel,
-                          boolean offline, LocalDateTime createdAt, long merchantId) {}
+                          boolean offline, LocalDateTime createdAt, long merchantId,
+                          String direction, String type) {}
 
     public record CustomerSummary(long id, String name, String phone, String status,
                                   String walletCode, Long balancePaise, boolean hasTag, boolean hasQr) {}
@@ -77,9 +82,10 @@ public class CustomerController {
                 w.getValidUntil(), w.getStatus().name(),
                 t == null ? null : t.getUid(), t == null ? null : t.getStatus().name(),
                 qr == null ? null : qr.getQrId(), qr == null ? null : qr.getStatus().name());
-        List<TxnView> txns = customers.recentTxns(w, 5).stream()
-                .map(x -> new TxnView(x.getId(), x.getAmountPaise(), x.getNarration(), x.getChannel().name(),
-                        x.getOffline(), x.getCreatedAt(), x.getMerchantId()))
+        List<TxnView> txns = ledger.walletHistory(w.getCode(), HISTORY_LIMIT).stream()
+                .map(x -> new TxnView(x.id(), x.amountPaise(), x.narration(), x.channel(),
+                        x.offline(), x.createdAt(), x.merchantId() == null ? 0L : x.merchantId(),
+                        x.credit() ? "CREDIT" : "DEBIT", x.type()))
                 .toList();
         return new CustomerDetail(c.getId(), c.getName(), c.getPhone(), c.getStatus().name(),
                 c.getCreatedAt(), view, txns);

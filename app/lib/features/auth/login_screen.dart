@@ -22,6 +22,7 @@ class _LoginScreenState extends State<LoginScreen> {
   final _formKey = GlobalKey<FormState>();
   final _userCtrl = TextEditingController(text: 'admin');
   final _passCtrl = TextEditingController();
+  final _serverCtrl = TextEditingController();
   bool _busy = false;
   String? _error;
 
@@ -29,6 +30,7 @@ class _LoginScreenState extends State<LoginScreen> {
   void dispose() {
     _userCtrl.dispose();
     _passCtrl.dispose();
+    _serverCtrl.dispose();
     super.dispose();
   }
 
@@ -54,17 +56,21 @@ class _LoginScreenState extends State<LoginScreen> {
   /// server address is the one thing that can lock the merchant out of here.
   Future<void> _editServer() async {
     final session = context.read<Session>();
-    final controller = TextEditingController(text: session.baseUrl);
+    // The controller is owned by this State and disposed with it. Disposing it
+    // the moment showDialog returns tears down the dialog's focus while the
+    // route is still animating out, which throws the framework assertion
+    // "'_dependents.isEmpty': is not true".
+    _serverCtrl.text = session.baseUrl;
     // Preselect the old address so typing replaces it instead of appending to
     // it (the classic "I typed the new IP and it kept the old one").
-    controller.selection = TextSelection(
-        baseOffset: 0, extentOffset: controller.text.length);
+    _serverCtrl.selection =
+        TextSelection(baseOffset: 0, extentOffset: _serverCtrl.text.length);
     final saved = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Server address'),
         content: TextField(
-          controller: controller,
+          controller: _serverCtrl,
           autofocus: true,
           keyboardType: TextInputType.url,
           decoration: const InputDecoration(
@@ -74,13 +80,12 @@ class _LoginScreenState extends State<LoginScreen> {
           TextButton(
               onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
           FilledButton(
-            onPressed: () => Navigator.pop(ctx, controller.text.trim()),
+                          onPressed: () => Navigator.pop(ctx, _serverCtrl.text.trim()),
             child: const Text('Save'),
           ),
         ],
       ),
     );
-    controller.dispose();
     if (saved == null || saved.isEmpty) return;
     await session.setBaseUrl(saved);
     if (!mounted) return;

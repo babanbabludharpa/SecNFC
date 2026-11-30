@@ -17,27 +17,32 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   final _deviceNameCtrl = TextEditingController(text: 'POS-01');
+  final _serverCtrl = TextEditingController();
   bool _busy = false;
 
   @override
   void dispose() {
     _deviceNameCtrl.dispose();
+    _serverCtrl.dispose();
     super.dispose();
   }
 
   Future<void> _editServer() async {
     final session = context.read<Session>();
-    final controller = TextEditingController(text: session.baseUrl);
+    // The controller is owned by this State and disposed with it: disposing it
+    // as soon as showDialog returns throws "'_dependents.isEmpty': is not true"
+    // from framework.dart while the dialog's focus is still being torn down.
+    _serverCtrl.text = session.baseUrl;
     // Preselect the current address so typing replaces it rather than
     // appending to it.
-    controller.selection = TextSelection(
-        baseOffset: 0, extentOffset: controller.text.length);
+    _serverCtrl.selection =
+        TextSelection(baseOffset: 0, extentOffset: _serverCtrl.text.length);
     final saved = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Server address'),
         content: TextField(
-          controller: controller,
+          controller: _serverCtrl,
           autofocus: true,
           keyboardType: TextInputType.url,
           decoration: const InputDecoration(
@@ -47,13 +52,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
           TextButton(
               onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
           FilledButton(
-            onPressed: () => Navigator.pop(ctx, controller.text.trim()),
+            onPressed: () => Navigator.pop(ctx, _serverCtrl.text.trim()),
             child: const Text('Save'),
           ),
         ],
       ),
     );
-    controller.dispose();
     if (saved == null || saved.isEmpty) return;
     await session.setBaseUrl(saved.trim());
     if (!mounted) return;
@@ -109,12 +113,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   Text(
                       'Device keypair: ${session.deviceKeys.hasKeys ? "present" : "missing"}',
                       style: Theme.of(context).textTheme.bodySmall),
-                  const SizedBox(height: 4),
-                  const Text(
-                    'The device private key (EC P-256) signs offline transactions and unwraps '
-                    'wallet keys. It never leaves this device.',
-                    style: TextStyle(fontSize: 12),
-                  ),
                 ],
               ),
             ),

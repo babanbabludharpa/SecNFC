@@ -238,15 +238,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 await Navigator.push(context,
                     MaterialPageRoute(builder: (_) => const QrPayScreen()));
               }),
-              _actionTile(context, Icons.add_card, 'Recharge with QR',
-                  'Scan the printed QR card; the customer enters their PIN to '
-                  'credit the wallet',
-                  () async {
-                await Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                        builder: (_) => const QrPayScreen(recharge: true)));
-              }),
               const SizedBox(height: 24),
               _actionTile(context, Icons.cloud_sync, 'Offline queue',
                   '$_pending unsynced transaction(s) - sync when back online',

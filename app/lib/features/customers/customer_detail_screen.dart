@@ -101,29 +101,17 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                       else
                         ..._walletSection(d),
                       const SizedBox(height: 12),
-                      Text('Recent transactions',
+                      Text('Last 10 transactions',
                           style: Theme.of(context).textTheme.titleMedium),
+                      const SizedBox(height: 2),
+                      Text('Money in (+) and money out (-)',
+                          style: Theme.of(context).textTheme.bodySmall),
                       const SizedBox(height: 8),
                       if (d.txns.isEmpty)
                         const Card(
                             child: ListTile(title: Text('No transactions yet')))
                       else
-                        ...d.txns.map((t) => Card(
-                              child: ListTile(
-                                leading: Icon(
-                                  t.channel == 'QR'
-                                      ? Icons.qr_code
-                                      : (t.offline
-                                          ? Icons.cloud_off
-                                          : Icons.contactless),
-                                ),
-                                title: Text(
-                                    '- Rs ${(t.amountPaise / 100).toStringAsFixed(2)}'
-                                    '${t.narration != null && t.narration!.isNotEmpty ? '  (${t.narration})' : ''}'),
-                                subtitle: Text(
-                                    '${t.channel}${t.offline ? ' (offline)' : ''} - ${t.createdAt.substring(0, t.createdAt.length > 19 ? 19 : t.createdAt.length)}'),
-                              ),
-                            )),
+                        ...d.txns.map((t) => _txnTile(context, t)),
                     ],
                   ),
                 ),
@@ -296,6 +284,38 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
         ),
       ),
     ];
+  }
+
+  /// One movement on the wallet, in both directions: a recharge is money in
+  /// (+), a payment or offline spend is money out (-).
+  Widget _txnTile(BuildContext context, TxnView t) {
+    final credit = t.isCredit;
+    const green = Color(0xFF2E7D32);
+    final amount = (t.amountPaise / 100).toStringAsFixed(2);
+    final when = t.createdAt.length > 19
+        ? t.createdAt.substring(0, 19)
+        : t.createdAt;
+    final note =
+        t.narration != null && t.narration!.isNotEmpty ? ' - ${t.narration}' : '';
+    return Card(
+      child: ListTile(
+        leading: CircleAvatar(
+          backgroundColor: credit ? const Color(0xFFE8F5E9) : null,
+          child: Icon(
+            credit ? Icons.south_west : Icons.north_east,
+            color: credit ? green : null,
+            size: 20,
+          ),
+        ),
+        title: Text(
+          '${credit ? '+' : '-'} Rs $amount',
+          style: TextStyle(
+              fontWeight: FontWeight.w600, color: credit ? green : null),
+        ),
+        subtitle: Text('${credit ? 'Money in' : 'Payment'} - ${t.channel}'
+            '${t.offline ? ' (offline)' : ''}$note - $when'),
+      ),
+    );
   }
 
   Widget _kv(String k, String v) {

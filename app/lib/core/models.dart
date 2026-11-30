@@ -108,8 +108,19 @@ class TxnView {
   final bool offline;
   final String createdAt;
 
+  /// CREDIT = money into the wallet (recharge), DEBIT = money out (payment,
+  /// offline spend). Older servers do not send it; every one of those rows was
+  /// a payment, so DEBIT is the safe default.
+  final String direction;
+
+  /// RECHARGE, PAYMENT, OFFLINE_PAYMENT, REFUND, ADJUSTMENT.
+  final String type;
+
   TxnView(this.id, this.amountPaise, this.narration, this.channel, this.offline,
-      this.createdAt);
+      this.createdAt,
+      {this.direction = 'DEBIT', this.type = ''});
+
+  bool get isCredit => direction == 'CREDIT';
 
   factory TxnView.fromJson(Map<String, dynamic> j) => TxnView(
         j['id'],
@@ -118,6 +129,8 @@ class TxnView {
         j['channel'] ?? '',
         j['offline'] ?? false,
         j['createdAt'] ?? '',
+        direction: (j['direction'] as String?) ?? 'DEBIT',
+        type: (j['type'] as String?) ?? '',
       );
 }
 
