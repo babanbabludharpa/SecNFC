@@ -254,8 +254,8 @@ export function Enroll({ devices, session, onEnroll, onNavigate, onNotify }: Enr
     <div className="page">
       <div className="page-head">
         <div>
-          <h2>Scan-to-enroll a new terminal</h2>
-          <p>Enrolling as {session.username}.</p>
+          <h2>Enroll a new terminal</h2>
+          <p>Codes and logins are issued here, not typed.</p>
         </div>
         <Pill tone="brand">Step {step + 1} of {STEPS.length}</Pill>
       </div>
