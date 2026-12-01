@@ -8,7 +8,13 @@ import { Customers } from './pages/Customers';
 import { Transactions } from './pages/Transactions';
 import { Access } from './pages/Access';
 import { Settings } from './pages/Settings';
-import { defaultState, demoCustomers, issueLoginPassword, loginUsernameFor } from './data/seed';
+import {
+  defaultState,
+  demoCustomers,
+  issueLoginPassword,
+  loginUsernameFor,
+  nextDeviceId,
+} from './data/seed';
 import { loadBackend } from './lib/api';
 import { inr } from './lib/format';
 import {
@@ -221,13 +227,11 @@ export default function App() {
 
   const enrollDevice = (draft: NewDeviceDraft): PosDevice => {
     const now = new Date().toISOString();
-    const highest = state.devices.reduce(
-      (max, device) => Math.max(max, Number(device.id.replace(/\D/g, '')) || 1000),
-      1000,
-    );
     const actor = session?.username ?? 'superadmin';
-    const id = `POS-${highest + 1}`;
-    const loginUsername = loginUsernameFor(id);
+    const id = nextDeviceId(state.devices);
+    // The wizard issues these with the activation code so they can be handed
+    // over together; fall back to fresh ones for any older draft.
+    const loginUsername = draft.loginUsername || loginUsernameFor(id);
     const device: PosDevice = {
       id,
       serial: draft.serial,
@@ -244,7 +248,7 @@ export default function App() {
       enrolledBy: actor,
       enrollmentMethod: draft.enrollmentMethod,
       loginUsername,
-      loginPassword: issueLoginPassword(),
+      loginPassword: draft.loginPassword || issueLoginPassword(),
       loginIssuedAt: now,
       lastHeartbeat: now,
       battery: 100,

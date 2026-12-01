@@ -8,13 +8,14 @@ import {
   CheckCircle2,
   Copy,
   KeyRound,
-  Loader2,
   QrCode,
+  RefreshCw,
   ScanLine,
   Smartphone,
   UserRound,
 } from 'lucide-react';
 import { Card, DataRow, Field, Pill } from '../components/ui';
+import { issueLoginPassword, loginUsernameFor, nextDeviceId } from '../data/seed';
 import { dateTime, inr } from '../lib/format';
 import type { NewDeviceDraft, PosDevice, Session } from '../types';
 
@@ -27,7 +28,7 @@ interface EnrollProps {
 }
 
 const MODELS = ['Wepsol HOOKS 2.0', 'Android Device'];
-const STEPS = ['Device details', 'Scan & activate', 'Assignment & deposit', 'Review'];
+const STEPS = ['Device details', 'Activation code', 'Assignment & deposit', 'Review'];
 
 interface FormState {
   serial: string;
@@ -39,6 +40,8 @@ interface FormState {
   deposit: string;
   depositMethod: string;
   activationCode: string;
+  loginUsername: string;
+  loginPassword: string;
   notes: string;
 }
 
@@ -60,10 +63,10 @@ export function Enroll({ devices, session, onEnroll, onNavigate, onNotify }: Enr
     deposit: '3000',
     depositMethod: 'UPI',
     activationCode: '',
+    loginUsername: '',
+    loginPassword: '',
     notes: '',
   });
-  const [scanning, setScanning] = useState(false);
-  const [scanned, setScanned] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [confirmed, setConfirmed] = useState(false);
   const [created, setCreated] = useState<PosDevice | null>(null);
@@ -75,14 +78,22 @@ export function Enroll({ devices, session, onEnroll, onNavigate, onNotify }: Enr
     setErrors((prev) => ({ ...prev, [key]: '' }));
   };
 
-  const scan = () => {
-    setScanning(true);
-    window.setTimeout(() => {
-      setForm((prev) => ({ ...prev, activationCode: randomCode() }));
-      setErrors((prev) => ({ ...prev, activationCode: '' }));
-      setScanned(true);
-      setScanning(false);
-    }, 1200);
+  /**
+   * Issue the one-time activation code together with the customer login, so
+   * the operator can hand both over in one go the moment the code is on the
+   * device. Nothing is typed by hand and nothing here authenticates anyone.
+   */
+  const issueCode = () => {
+    const id = nextDeviceId(devices);
+    setForm((prev) => ({
+      ...prev,
+      activationCode: randomCode(),
+      loginUsername: loginUsernameFor(id),
+      loginPassword: issueLoginPassword(),
+    }));
+    setErrors((prev) => ({ ...prev, activationCode: '' }));
+    setCopied(false);
+    setLoginCopied(false);
   };
 
   const validate = (current: number): boolean => {
@@ -93,7 +104,7 @@ export function Enroll({ devices, session, onEnroll, onNavigate, onNotify }: Enr
       if (!form.firmware.trim()) next.firmware = 'Record the firmware build.';
     }
     if (current === 1) {
-      if (form.activationCode.trim().length < 8) next.activationCode = 'Scan the QR or type the activation code (min 8 characters).';
+      if (form.activationCode.trim().length < 8) next.activationCode = 'Generate the activation code to continue.';
     }
     if (current === 2) {
       if (!form.branch.trim()) next.branch = 'Pick the counter this terminal will sit on.';
@@ -106,6 +117,8 @@ export function Enroll({ devices, session, onEnroll, onNavigate, onNotify }: Enr
 
   const advance = () => {
     if (!validate(step)) return;
+    // Entering the activation step issues the code and the login for it.
+    if (step === 0) issueCode();
     setStep((prev) => Math.min(prev + 1, STEPS.length - 1));
   };
 
@@ -125,8 +138,10 @@ export function Enroll({ devices, session, onEnroll, onNavigate, onNotify }: Enr
       depositPaise: Math.round(Number(form.deposit) * 100),
       depositMethod: form.depositMethod,
       activationCode: form.activationCode.trim(),
-      enrollmentMethod: scanned ? 'QR scan' : 'Manual code',
+      enrollmentMethod: 'Generated code',
       notes: form.notes.trim(),
+      loginUsername: form.loginUsername,
+      loginPassword: form.loginPassword,
     });
     setCreated(device);
     onNotify(`${device.id} enrolled and live`);
@@ -138,7 +153,6 @@ export function Enroll({ devices, session, onEnroll, onNavigate, onNotify }: Enr
     setConfirmed(false);
     setCopied(false);
     setLoginCopied(false);
-    setScanned(false);
     setForm({
       serial: '',
       model: MODELS[0],
@@ -149,6 +163,8 @@ export function Enroll({ devices, session, onEnroll, onNavigate, onNotify }: Enr
       deposit: '3000',
       depositMethod: 'UPI',
       activationCode: '',
+      loginUsername: '',
+      loginPassword: '',
       notes: '',
     });
   };
@@ -300,52 +316,83 @@ export function Enroll({ devices, session, onEnroll, onNavigate, onNotify }: Enr
 
             {step === 1 && (
               <div className="scan-step">
-                <div className={`scan-frame ${scanning ? 'scanning' : ''} ${form.activationCode ? 'done' : ''}`}>
+                <div className={`scan-frame ${form.activationCode ? 'done' : ''}`}>
                   <span className="scan-corner tl" />
                   <span className="scan-corner tr" />
                   <span className="scan-corner bl" />
                   <span className="scan-corner br" />
                   <div className="scan-body">
-                    {scanning ? (
-                      <>
-                        <Loader2 size={30} className="spin" />
-                        <span>Reading device QR…</span>
-                      </>
-                    ) : form.activationCode ? (
+                    {form.activationCode ? (
                       <>
                         <CheckCircle2 size={30} />
-                        <span>Activation code captured</span>
+                        <span>One-time activation code issued</span>
                       </>
                     ) : (
                       <>
                         <QrCode size={34} />
-                        <span>Point the camera at the QR on the terminal</span>
+                        <span>Generate the code this terminal will boot with</span>
                       </>
                     )}
                   </div>
-                  {scanning && <span className="scan-line" />}
                 </div>
 
-                <button className="btn primary block" onClick={scan} disabled={scanning}>
-                  <ScanLine size={16} /> {scanning ? 'Scanning…' : 'Scan device QR (simulated)'}
+                {errors.activationCode && <div className="field-error">{errors.activationCode}</div>}
+
+                <div className="activation-code">
+                  <div>
+                    <span>Activation code</span>
+                    <strong className="mono">{form.activationCode || '—'}</strong>
+                  </div>
+                  <button
+                    className="btn ghost sm"
+                    disabled={!form.activationCode}
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(form.activationCode);
+                      setCopied(true);
+                    }}
+                  >
+                    {copied ? <Check size={15} /> : <Copy size={15} />} {copied ? 'Copied' : 'Copy'}
+                  </button>
+                </div>
+
+                <div className="handover-card">
+                  <div className="handover-head">
+                    <KeyRound size={15} />
+                    <strong>Customer login</strong>
+                    <span>Issued with the code — hand both over together.</span>
+                  </div>
+                  <div className="handover-grid">
+                    <div>
+                      <span>Username</span>
+                      <strong className="mono">{form.loginUsername || '—'}</strong>
+                    </div>
+                    <div>
+                      <span>Password</span>
+                      <strong className="mono">{form.loginPassword || '—'}</strong>
+                    </div>
+                  </div>
+                  <button
+                    className="btn ghost sm"
+                    disabled={!form.loginPassword}
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(
+                        `Activation code: ${form.activationCode}\nUsername: ${form.loginUsername}\nPassword: ${form.loginPassword}`,
+                      );
+                      setLoginCopied(true);
+                    }}
+                  >
+                    {loginCopied ? <Check size={15} /> : <Copy size={15} />}{' '}
+                    {loginCopied ? 'Copied' : 'Copy code and login'}
+                  </button>
+                </div>
+
+                <div className="hint-strip quiet">
+                  <RefreshCw size={15} /> Single use, bound to this IMEI, expires in 24 hours
+                </div>
+
+                <button className="btn secondary block" onClick={issueCode}>
+                  <RefreshCw size={15} /> Regenerate code and login
                 </button>
-
-                <div className="divider">
-                  <span>or type the code</span>
-                </div>
-
-                <Field
-                  label="Activation code"
-                  error={errors.activationCode}
-                  hint="The code is bound to this IMEI and expires in 24 hours."
-                >
-                  <input
-                    className="mono"
-                    value={form.activationCode}
-                    onChange={(event) => set('activationCode', event.target.value.toUpperCase())}
-                    placeholder="NW-XXXX-XXXX"
-                  />
-                </Field>
               </div>
             )}
 
@@ -420,7 +467,7 @@ export function Enroll({ devices, session, onEnroll, onNavigate, onNotify }: Enr
                   <div>
                     <h4>Activation</h4>
                     <DataRow label="Code" value={<span className="mono">{form.activationCode || '—'}</span>} />
-                    <DataRow label="Method" value={scanned ? 'QR scan' : 'Manual code'} />
+                    <DataRow label="Customer login" value={<span className="mono">{form.loginUsername || '—'}</span>} />
                     <DataRow label="Secure element" value="Keyed on activation" />
                   </div>
                   <div>
@@ -479,7 +526,7 @@ export function Enroll({ devices, session, onEnroll, onNavigate, onNotify }: Enr
                 <Smartphone size={16} /> Serial, model, IMEI, firmware
               </li>
               <li>
-                <KeyRound size={16} /> Activation code scanned from the QR
+                <KeyRound size={16} /> Activation code and customer login, issued once
               </li>
               <li>
                 <UserRound size={16} /> Operator and counter assignment

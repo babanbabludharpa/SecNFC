@@ -32,6 +32,19 @@ export function loginUsernameFor(deviceId: string): string {
   return `pos${deviceId.replace(/\D/g, '') || '0000'}`;
 }
 
+/**
+ * The next terminal id in the POS-#### series. The enrollment wizard issues the
+ * activation code and the customer login from this number before the device
+ * record exists, so both sides read the id from the same rule.
+ */
+export function nextDeviceId(devices: PosDevice[]): string {
+  const highest = devices.reduce(
+    (max, device) => Math.max(max, Number(device.id.replace(/\D/g, '')) || 1000),
+    1000,
+  );
+  return `POS-${highest + 1}`;
+}
+
 export function seedDevices(): PosDevice[] {
   return [
     {

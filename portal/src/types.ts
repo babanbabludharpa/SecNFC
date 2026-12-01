@@ -100,6 +100,9 @@ export interface NewDeviceDraft {
   activationCode: string;
   enrollmentMethod: string;
   notes: string;
+  /** Issued with the activation code, handed to the customer. Display only. */
+  loginUsername: string;
+  loginPassword: string;
 }
 
 export interface Session {
