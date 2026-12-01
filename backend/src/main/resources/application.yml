@@ -1,0 +1,44 @@
+spring:
+  application:
+    name: nfc-wallet-backend
+  datasource:
+    # Production: set SPRING_DATASOURCE_URL / _USERNAME / _PASSWORD. MySQL 8 with
+    # a dedicated user that owns only the nfcwallet schema; the defaults are local dev only.
+    url: ${SPRING_DATASOURCE_URL:jdbc:mysql://localhost:3306/nfcwallet?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC}
+    username: ${SPRING_DATASOURCE_USERNAME:root}
+    password: ${SPRING_DATASOURCE_PASSWORD:Admin@123}
+    hikari:
+      maximum-pool-size: 10
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+    properties:
+      hibernate:
+        format_sql: false
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
+server:
+  port: 8080
+  error:
+    include-message: always
+
+app:
+  # POC defaults. Production MUST set APP_JWT_SECRET and APP_MASTER_KEY
+  # (base64, 32+ bytes) and keep them in a secret store, never in this file.
+  jwt-secret: ${APP_JWT_SECRET:cG9jLWp3dC1zZWNyZXQtY2hhbmdlLW1lLWluLXByb2R1Y3Rpb24tISEh}
+  master-key: ${APP_MASTER_KEY:cG9jLW1hc3Rlci1rZXktY2hhbmdlLW1lLWluLXByb2R1Y3Rpb24tISEh}
+  access-token-minutes: 15
+  refresh-token-hours: 12
+  # Demo accounts are seeded only while this is true; production sets APP_SEED_DEMO=false.
+  seed-demo: ${APP_SEED_DEMO:true}
+  # Comma-separated browser origins for the portal. The POS app does not use CORS.
+  cors:
+    allowed-origins: ${APP_CORS_ALLOWEDORIGINS:*}
+
+logging:
+  level:
+    com.nfcwallet: INFO
+    org.springframework.security: WARN
